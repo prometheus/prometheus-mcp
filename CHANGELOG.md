@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* [ENHANCEMENT] mcp: apply the global and per-call truncation limits to `list_alerts`, keeping complete alert entries.
 * [FEATURE] mcp: `list_rules` accepts optional `type`, `state`, `health`, `rule_name`, `rule_group` and `matches` filters, and `list_targets` accepts optional `state`, `health` and `scrape_pool` filters, so clients can fetch just the rules or targets they care about instead of the full listing. #219
 
 ## 0.19.0-rc.0 / 2026-11-01
