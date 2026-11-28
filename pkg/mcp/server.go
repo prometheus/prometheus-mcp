@@ -190,9 +190,10 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*mcp.Server, *ServerConta
 
 	// Select the appropriate toolset based on configuration.
 	toolsetMap := getToolset(toolsetConfig{
-		enabledTools:      cfg.EnabledTools,
-		prometheusBackend: cfg.PrometheusBackend,
-		logger:            logger,
+		enabledTools:          cfg.EnabledTools,
+		prometheusBackend:     cfg.PrometheusBackend,
+		tsdbAdminToolsEnabled: cfg.TSDBAdminToolsEnabled,
+		logger:                logger,
 	})
 	toolset := toolsetToToolRegistrationSlice(toolsetMap)
 

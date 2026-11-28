@@ -9,11 +9,7 @@ Core rules:
 {{- end }}
 - ALWAYS confirm with the user before calling destructive or state-changing tools (see tool descriptions).
 {{- if hasTool "delete_series" }}
-{{- if .TSDBAdminToolsEnabled }}
 - TSDB admin tools also require the Prometheus flag --web.enable-admin-api; calls fail if it is not set.
-{{- else }}
-- TSDB admin tools (delete_series, clean_tombstones, snapshot) are disabled on this server; do not call them unless it is restarted with --dangerous.enable-tsdb-admin-tools.
-{{- end }}
 {{- end }}
 {{- if .Backend }}
 - This server is configured for the "{{ .Backend }}" backend; the toolset is tailored accordingly.
