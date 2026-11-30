@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -981,12 +980,25 @@ func alertStateRank(state promv1.AlertState) int {
 	}
 }
 
-// compareLabelSets orders labelsets the way labels.Compare does: label by
-// label in name order, comparing names then values, with a shorter labelset
-// first when it is a prefix of the other.
-func compareLabelSets(a, b model.LabelSet) int {
-	aNames := slices.Sorted(maps.Keys(a))
-	bNames := slices.Sorted(maps.Keys(b))
+// sortedLabelNames returns the label names of ls in sorted order,
+// preallocating the slice to avoid repeated growth.
+func sortedLabelNames(ls model.LabelSet) []model.LabelName {
+	if len(ls) == 0 {
+		return nil
+	}
+	names := make([]model.LabelName, 0, len(ls))
+	for k := range ls {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// compareSortedLabelSets orders labelsets the way labels.Compare does using
+// precomputed sorted label names: label by label in name order, comparing
+// names then values, with a shorter labelset first when it is a prefix of the
+// other.
+func compareSortedLabelSets(a, b model.LabelSet, aNames, bNames []model.LabelName) int {
 	for i := range min(len(aNames), len(bNames)) {
 		if c := cmp.Compare(aNames[i], bNames[i]); c != 0 {
 			return c
@@ -998,30 +1010,52 @@ func compareLabelSets(a, b model.LabelSet) int {
 	return cmp.Compare(len(aNames), len(bNames))
 }
 
+// compareLabelSets orders labelsets the way labels.Compare does.
+func compareLabelSets(a, b model.LabelSet) int {
+	return compareSortedLabelSets(a, b, sortedLabelNames(a), sortedLabelNames(b))
+}
+
 // sortAlerts sorts alerts in place, firing, then pending, then other states by
 // name, each group ordered by labelset. Prometheus returns alerts in no fixed
 // order, so this keeps truncated results stable across calls.
 func sortAlerts(alerts []promv1.Alert) {
-	slices.SortFunc(alerts, func(a, b promv1.Alert) int {
-		if c := cmp.Compare(alertStateRank(a.State), alertStateRank(b.State)); c != 0 {
+	if len(alerts) < 2 {
+		return
+	}
+	type indexedAlert struct {
+		alert      promv1.Alert
+		labelNames []model.LabelName
+	}
+	items := make([]indexedAlert, len(alerts))
+	for i, alert := range alerts {
+		items[i] = indexedAlert{
+			alert:      alert,
+			labelNames: sortedLabelNames(alert.Labels),
+		}
+	}
+	slices.SortFunc(items, func(a, b indexedAlert) int {
+		if c := cmp.Compare(alertStateRank(a.alert.State), alertStateRank(b.alert.State)); c != 0 {
 			return c
 		}
-		if c := cmp.Compare(a.State, b.State); c != 0 {
+		if c := cmp.Compare(a.alert.State, b.alert.State); c != 0 {
 			return c
 		}
-		if c := compareLabelSets(a.Labels, b.Labels); c != 0 {
+		if c := compareSortedLabelSets(a.alert.Labels, b.alert.Labels, a.labelNames, b.labelNames); c != 0 {
 			return c
 		}
 		// Equal labelsets can come from different rules, so break ties
 		// on the remaining fields.
-		if c := a.ActiveAt.Compare(b.ActiveAt); c != 0 {
+		if c := a.alert.ActiveAt.Compare(b.alert.ActiveAt); c != 0 {
 			return c
 		}
-		if c := cmp.Compare(a.Value, b.Value); c != 0 {
+		if c := cmp.Compare(a.alert.Value, b.alert.Value); c != 0 {
 			return c
 		}
-		return compareLabelSets(a.Annotations, b.Annotations)
+		return compareLabelSets(a.alert.Annotations, b.alert.Annotations)
 	})
+	for i, item := range items {
+		alerts[i] = item.alert
+	}
 }
 
 func (s *ServerContainer) listAlertsAPICall(ctx context.Context, truncationLimit int) (string, error) {

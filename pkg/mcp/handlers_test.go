@@ -1689,18 +1689,18 @@ func TestListAlertsHandler(t *testing.T) {
 				down := model.LabelSet{"alertname": "InstanceDown", "instance": "b"}
 				return promv1.AlertsResult{
 					Alerts: []promv1.Alert{
-						alert("unknown", model.LabelSet{"alertname": "Stale"}, early, "1", "m-unknown-state"),
+						alert("unknown", model.LabelSet{"alertname": "Stale"}, early, "1", "a-unknown-state"),
 						alert(promv1.AlertStatePending, model.LabelSet{"alertname": "HighCPUUsage"}, early, "1", "m-pending-cpu"),
-						alert(promv1.AlertStateFiring, down, early, "2", "m-down-value-2"),
+						alert(promv1.AlertStateFiring, down, early, "2", "a-down-value-2"),
 						alert(promv1.AlertStateFiring, model.LabelSet{"alertname": "Watchdog"}, early, "1", "m-watchdog"),
 						alert(promv1.AlertStateFiring, down, late, "1", "m-down-late"),
-						alert(promv1.AlertStateInactive, model.LabelSet{"alertname": "Stale"}, early, "1", "m-inactive-state"),
+						alert(promv1.AlertStateInactive, model.LabelSet{"alertname": "Stale"}, early, "1", "z-inactive-state"),
 						alert(promv1.AlertStateFiring, down, early, "1", "m-down-value-1-z"),
 						alert(promv1.AlertStateFiring, down, early, "1", "m-down-value-1-a"),
 						alert(promv1.AlertStatePending, model.LabelSet{"alertname": "CacheMiss"}, early, "1", "m-pending-cache"),
-						alert(promv1.AlertStateFiring, model.LabelSet{"alertname": "DiskFull", "instance": "a"}, early, "1", "m-disk-instance"),
-						alert(promv1.AlertStateFiring, model.LabelSet{"alertname": "DiskFull", "job": "node"}, early, "1", "m-disk-job"),
-						alert(promv1.AlertStateFiring, model.LabelSet{"alertname": "DiskFull"}, early, "1", "m-disk"),
+						alert(promv1.AlertStateFiring, model.LabelSet{"alertname": "DiskFull", "instance": "z"}, early, "1", "y-disk-instance"),
+						alert(promv1.AlertStateFiring, model.LabelSet{"alertname": "DiskFull", "job": "a"}, early, "1", "m-disk-job"),
+						alert(promv1.AlertStateFiring, model.LabelSet{"alertname": "DiskFull"}, early, "1", "z-disk"),
 					},
 				}, nil
 			},
@@ -1711,22 +1711,23 @@ func TestListAlertsHandler(t *testing.T) {
 					// Firing, by labels in name order, comparing names then
 					// values. A labelset that is a prefix of another comes
 					// first, and a single-label Watchdog sorts by its value,
-					// not its label count.
-					"m-disk",
-					"m-disk-instance",
+					// not its label count. Lower-priority fields are inverted
+					// so each comparison branch drives the order.
+					"z-disk",
+					"y-disk-instance",
 					"m-disk-job",
 					// Same labels: earlier ActiveAt, then lower value, then annotations.
 					"m-down-value-1-a",
 					"m-down-value-1-z",
-					"m-down-value-2",
+					"a-down-value-2",
 					"m-down-late",
 					"m-watchdog",
 					// Pending, by labels.
 					"m-pending-cache",
 					"m-pending-cpu",
 					// Other states, by state when the labels match.
-					"m-inactive-state",
-					"m-unknown-state",
+					"z-inactive-state",
+					"a-unknown-state",
 				}
 				last := -1
 				for _, marker := range want {
