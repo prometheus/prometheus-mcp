@@ -1847,6 +1847,11 @@ func TestTsdbStatsHandlerLimit(t *testing.T) {
 			expectedLimit: "50",
 		},
 		{
+			name:          "zero limit is rejected",
+			args:          map[string]any{"limit": 0},
+			expectedError: "invalid limit 0: must be a positive number",
+		},
+		{
 			name:          "negative limit is rejected",
 			args:          map[string]any{"limit": -1},
 			expectedError: "invalid limit -1: must be a positive number",

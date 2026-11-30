@@ -343,10 +343,14 @@ func (s *ServerContainer) ListAlertsHandler(ctx context.Context, req *mcp.CallTo
 
 // TsdbStatsHandler handles the TSDB stats tool.
 func (s *ServerContainer) TsdbStatsHandler(ctx context.Context, req *mcp.CallToolRequest, input TsdbStatsInput) (*mcp.CallToolResult, any, error) {
-	if input.Limit < 0 {
-		return newToolErrorResult(fmt.Sprintf("invalid limit %d: must be a positive number", input.Limit)), nil, nil
+	var limit int
+	if input.Limit != nil {
+		if *input.Limit < 1 {
+			return newToolErrorResult(fmt.Sprintf("invalid limit %d: must be a positive number", *input.Limit)), nil, nil
+		}
+		limit = *input.Limit
 	}
-	result, err := s.tsdbStatsAPICall(ctx, input.Limit)
+	result, err := s.tsdbStatsAPICall(ctx, limit)
 	if err != nil {
 		return newToolErrorResult("failed making TSDB stats api call: " + err.Error()), nil, nil
 	}
