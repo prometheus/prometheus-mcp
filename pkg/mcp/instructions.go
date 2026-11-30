@@ -33,11 +33,6 @@ type instructionsTemplateData struct {
 	// empty when unset.
 	Backend string
 
-	// TSDBAdminToolsEnabled mirrors `--dangerous.enable-tsdb-admin-tools`.
-	// The admin tools are registered even when disabled (their handlers
-	// reject calls), so tool presence can't stand in for the flag here.
-	TSDBAdminToolsEnabled bool
-
 	// Runbooks is the inventory rendered into the instructions, one
 	// name + trigger line per embedded runbook; empty when the toolset
 	// lacks the runbook tools.
@@ -75,8 +70,7 @@ func renderInstructions(cfg ServerConfig, toolset map[string]toolRegistration) (
 	}
 
 	data := instructionsTemplateData{
-		Backend:               strings.ToLower(cfg.PrometheusBackend),
-		TSDBAdminToolsEnabled: cfg.TSDBAdminToolsEnabled,
+		Backend: strings.ToLower(cfg.PrometheusBackend),
 	}
 	if _, ok := toolset["runbooks_list"]; ok {
 		for _, def := range runbookDefs {
