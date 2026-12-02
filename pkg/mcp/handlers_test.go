@@ -2919,7 +2919,7 @@ const outputGoldenDir = "testdata/output"
 
 // TestFormatOutput pins the text a tool result carries in each output mode
 // against golden files at testdata/output/<case>.{json,toon}. The cases use
-// the client_golang response types the handlers return. Run
+// the values the handlers pass to FormatOutput. Run
 // `make update-golden` to regenerate the files after changing FormatOutput
 // or an output type, and read the diff: it is what LLM clients receive.
 func TestFormatOutput(t *testing.T) {
@@ -2940,18 +2940,20 @@ func TestFormatOutput(t *testing.T) {
 			},
 		},
 		{
-			name: "instant_query",
-			data: model.Vector{
-				&model.Sample{
-					Metric:    model.Metric{"__name__": "up", "instance": "localhost:9090", "job": "prometheus"},
-					Value:     1,
-					Timestamp: model.Time(1700000000000),
-				},
-				&model.Sample{
-					Metric:    model.Metric{"__name__": "up", "instance": "localhost:9100", "job": "node"},
-					Value:     0,
-					Timestamp: model.Time(1700000000000),
-				},
+			name: "query",
+			data: queryAPIResponse{
+				Result: model.Vector{
+					&model.Sample{
+						Metric:    model.Metric{"__name__": "up", "instance": "localhost:9090", "job": "prometheus"},
+						Value:     1,
+						Timestamp: model.Time(1700000000000),
+					},
+					&model.Sample{
+						Metric:    model.Metric{"__name__": "up", "instance": "localhost:9100", "job": "node"},
+						Value:     0,
+						Timestamp: model.Time(1700000000000),
+					},
+				}.String(),
 			},
 		},
 		{
