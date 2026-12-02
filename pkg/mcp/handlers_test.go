@@ -2940,6 +2940,29 @@ func TestFormatOutput(t *testing.T) {
 			},
 		},
 		{
+			name: "list_alerts",
+			// The non-UTC ActiveAt pins time.Time's MarshalJSON; toon-go
+			// formats a time.Time in UTC.
+			data: promv1.AlertsResult{
+				Alerts: []promv1.Alert{
+					{
+						ActiveAt:    time.Date(2023, 11, 14, 22, 13, 20, 0, time.FixedZone("", 2*60*60)),
+						Annotations: model.LabelSet{"summary": "localhost:9100 is down"},
+						Labels:      model.LabelSet{"alertname": "InstanceDown", "instance": "localhost:9100", "job": "node", "severity": "page"},
+						State:       promv1.AlertStateFiring,
+						Value:       "0e+00",
+					},
+					{
+						ActiveAt:    time.Date(2023, 11, 14, 22, 18, 5, 0, time.FixedZone("", 2*60*60)),
+						Annotations: model.LabelSet{"description": "p99 latency is above 500ms", "summary": "High request latency"},
+						Labels:      model.LabelSet{"alertname": "HighRequestLatency", "job": "prometheus", "severity": "warning"},
+						State:       promv1.AlertStatePending,
+						Value:       "7.25e-01",
+					},
+				},
+			},
+		},
+		{
 			name: "metric_metadata",
 			data: map[string][]promv1.Metadata{
 				"go_goroutines": {
