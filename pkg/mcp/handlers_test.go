@@ -2940,6 +2940,21 @@ func TestFormatOutput(t *testing.T) {
 			},
 		},
 		{
+			name: "metric_metadata",
+			data: map[string][]promv1.Metadata{
+				"go_goroutines": {
+					{Type: promv1.MetricTypeGauge, Help: "Number of goroutines that currently exist."},
+				},
+				"http_request_duration_seconds": {
+					{Type: promv1.MetricTypeHistogram, Help: "Duration of HTTP requests.", Unit: "seconds"},
+					{Type: promv1.MetricTypeSummary, Help: "HTTP request latencies in seconds."},
+				},
+				"process_cpu_seconds_total": {
+					{Type: promv1.MetricTypeCounter, Help: "Total user and system CPU time spent in seconds."},
+				},
+			},
+		},
+		{
 			name: "query",
 			data: queryAPIResponse{
 				Result: model.Vector{
