@@ -16,6 +16,7 @@ package mcp
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"text/template"
 )
@@ -32,6 +33,10 @@ type instructionsTemplateData struct {
 	// Backend is the normalized (lowercased) `--prometheus.backend` value;
 	// empty when unset.
 	Backend string
+
+	// HasTSDBAdminTools is true when the toolset holds any of
+	// PrometheusTsdbAdminTools.
+	HasTSDBAdminTools bool
 
 	// Runbooks is the inventory rendered into the instructions, one
 	// name + trigger line per embedded runbook; empty when the toolset
@@ -57,11 +62,12 @@ func renderInstructions(cfg ServerConfig, toolset map[string]toolRegistration) (
 		return "", fmt.Errorf("failed to read instructions template from embedded assets: %w", err)
 	}
 
+	hasTool := func(name string) bool {
+		_, ok := toolset[name]
+		return ok
+	}
 	funcs := template.FuncMap{
-		"hasTool": func(name string) bool {
-			_, ok := toolset[name]
-			return ok
-		},
+		"hasTool": hasTool,
 	}
 
 	tmpl, err := template.New("instructions").Funcs(funcs).Parse(string(raw))
@@ -70,7 +76,8 @@ func renderInstructions(cfg ServerConfig, toolset map[string]toolRegistration) (
 	}
 
 	data := instructionsTemplateData{
-		Backend: strings.ToLower(cfg.PrometheusBackend),
+		Backend:           strings.ToLower(cfg.PrometheusBackend),
+		HasTSDBAdminTools: slices.ContainsFunc(PrometheusTsdbAdminTools, hasTool),
 	}
 	if _, ok := toolset["runbooks_list"]; ok {
 		for _, def := range runbookDefs {

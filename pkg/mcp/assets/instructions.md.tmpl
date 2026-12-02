@@ -8,7 +8,7 @@ Core rules:
 - If you are unsure how something in Prometheus works (PromQL, configuration, internals), try docs_search before searching externally.
 {{- end }}
 - ALWAYS confirm with the user before calling destructive or state-changing tools (see tool descriptions).
-{{- if hasTool "delete_series" }}
+{{- if .HasTSDBAdminTools }}
 - TSDB admin tools also require the Prometheus flag --web.enable-admin-api; calls fail if it is not set.
 {{- end }}
 {{- if .Backend }}

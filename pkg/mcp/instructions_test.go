@@ -52,6 +52,20 @@ func TestRenderInstructions(t *testing.T) {
 		require.Contains(t, instrx, "--web.enable-admin-api")
 	})
 
+	t.Run("any single tsdb admin tool renders the admin API note", func(t *testing.T) {
+		for _, name := range PrometheusTsdbAdminTools {
+			toolset := getToolset(toolsetConfig{
+				enabledTools:          []string{name},
+				tsdbAdminToolsEnabled: true,
+				logger:                slog.Default(),
+			})
+			instrx, err := renderInstructions(ServerConfig{}, toolset)
+			require.NoError(t, err, "tool %s", name)
+
+			require.Contains(t, instrx, "--web.enable-admin-api", "tool %s", name)
+		}
+	})
+
 	t.Run("thanos backend prunes unsupported tool guidance", func(t *testing.T) {
 		cfg := ServerConfig{PrometheusBackend: "thanos"}
 		instrx, err := renderInstructions(cfg, thanosBackendToolset)
