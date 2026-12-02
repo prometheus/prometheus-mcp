@@ -2957,7 +2957,7 @@ func TestFormatOutput(t *testing.T) {
 			},
 		},
 		{
-			name: "metric_metadata",
+			name: "targets_metadata",
 			data: []promv1.MetricMetadata{
 				{
 					Target: map[string]string{"instance": "localhost:9090", "job": "prometheus"},
