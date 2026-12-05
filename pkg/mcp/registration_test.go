@@ -271,6 +271,7 @@ func TestToolsetContents(t *testing.T) {
 			"alertmanagers",
 			"config",
 			"targets_metadata",
+			"tsdb_blocks",
 			"wal_replay_status",
 			"reload",
 			"quit",
