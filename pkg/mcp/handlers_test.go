@@ -783,7 +783,7 @@ func TestExemplarQueryHandler(t *testing.T) {
 				require.Equal(t, "http_requests_total", query)
 				return []promv1.ExemplarQueryResult{
 					{
-						SeriesLabels: model.LabelSet{"__name__": "http_requests_total"},
+						SeriesLabels: model.LabelSet{"__name__": "http_requests_total", "handler": "/api/<id>?a=1&b=2"},
 						Exemplars: []promv1.Exemplar{
 							{
 								Labels:    model.LabelSet{"trace_id": "abc123"},
@@ -798,6 +798,9 @@ func TestExemplarQueryHandler(t *testing.T) {
 				require.NoError(t, err)
 				require.False(t, isError)
 				require.Contains(t, result, "http_requests_total")
+				require.Contains(t, result, "/api/<id>?a=1&b=2")
+				require.NotContains(t, result, `\u003c`)
+				require.NotContains(t, result, `\u0026`)
 			},
 		},
 		{
