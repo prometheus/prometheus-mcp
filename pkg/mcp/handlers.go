@@ -356,6 +356,11 @@ func (s *ServerContainer) TsdbStatsHandler(ctx context.Context, req *mcp.CallToo
 	return callAPIAndReturnToolResult(ctx, s.tsdbStatsAPICall, "failed making TSDB stats api call: ")
 }
 
+// TsdbBlocksHandler handles the TSDB blocks tool.
+func (s *ServerContainer) TsdbBlocksHandler(ctx context.Context, req *mcp.CallToolRequest, input EmptyInput) (*mcp.CallToolResult, any, error) {
+	return callAPIAndReturnToolResult(ctx, s.tsdbBlocksAPICall, "failed making TSDB blocks api call: ")
+}
+
 // BuildInfoHandler handles the build info tool.
 func (s *ServerContainer) BuildInfoHandler(ctx context.Context, req *mcp.CallToolRequest, input EmptyInput) (*mcp.CallToolResult, any, error) {
 	return callAPIAndReturnToolResult(ctx, s.buildinfoAPICall, "failed making build info api call: ")
@@ -971,6 +976,13 @@ func (s *ServerContainer) tsdbStatsAPICall(ctx context.Context) (string, error) 
 	return s.doSimpleAPICall(ctx, "/api/v1/status/tsdb", "failed to get tsdb stats from Prometheus",
 		func(ctx context.Context, client promv1.API) (any, error) {
 			return client.TSDB(ctx)
+		})
+}
+
+func (s *ServerContainer) tsdbBlocksAPICall(ctx context.Context) (string, error) {
+	return s.doSimpleAPICall(ctx, "/api/v1/status/tsdb/blocks", "failed to get tsdb blocks from Prometheus",
+		func(ctx context.Context, client promv1.API) (any, error) {
+			return client.TSDBBlocks(ctx)
 		})
 }
 
