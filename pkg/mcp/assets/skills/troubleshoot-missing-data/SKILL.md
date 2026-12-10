@@ -7,8 +7,6 @@ compatibility: Requires the tools of a connected Prometheus MCP server
 
 # Troubleshooting Missing Data
 
-Modified 2026-10-11: clarify metadata, sample presence and stale-marker handling.
-
 Work out why an expected metric or series is absent: the target is not being scraped, the target no longer exposes it, the labels changed, or the query itself misses data that exists. Narrow down where the pipeline breaks.
 
 ## Getting oriented
