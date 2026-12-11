@@ -186,6 +186,8 @@ func main() {
 	kingpin.Version(fmt.Sprintf("%s\n  docs commit:      %s\n", promversion.Print(programName), docsCommit))
 	kingpin.CommandLine.UsageWriter(os.Stdout)
 	kingpin.HelpFlag.Short('h')
+	// The env var prefix comes from the name, which defaults to the executable's file name.
+	kingpin.CommandLine.Name = programName
 	kingpin.CommandLine.DefaultEnvars()
 	kingpin.Parse()
 
