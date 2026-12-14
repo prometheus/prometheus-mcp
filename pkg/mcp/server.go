@@ -674,6 +674,16 @@ func (s *ServerContainer) newToolResult(text string, data any) *mcp.CallToolResu
 	return res
 }
 
+// newToolDataResult returns data as the text content (JSON or TOON, as
+// configured) and, with structured output enabled, as structured content.
+func (s *ServerContainer) newToolDataResult(data any) (*mcp.CallToolResult, error) {
+	text, err := s.FormatOutput(data)
+	if err != nil {
+		return nil, err
+	}
+	return s.newToolResult(text, data), nil
+}
+
 // structuredObject returns data as is when it marshals to a JSON object, and
 // as {"result": data} otherwise (slices, strings, numbers, nil, and types
 // whose custom MarshalJSON produces a non-object, e.g. *model.Scalar). MCP

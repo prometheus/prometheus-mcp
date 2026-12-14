@@ -330,7 +330,7 @@ func (s *ServerContainer) MetricMetadataHandler(ctx context.Context, req *mcp.Ca
 	if err != nil {
 		return newToolErrorResult("failed making metric metadata api call: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return result, nil, nil
 }
 
 // TargetsMetadataHandler handles the targets metadata tool.
@@ -339,18 +339,17 @@ func (s *ServerContainer) TargetsMetadataHandler(ctx context.Context, req *mcp.C
 	if err != nil {
 		return newToolErrorResult("failed making targets metadata api call: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return result, nil, nil
 }
 
 // callAPIAndReturnToolResult encapsulates the common pattern for simple tool
-// handlers that call a single API method and return the result as a tool text
-// response.
-func callAPIAndReturnToolResult(ctx context.Context, call func(context.Context) (string, error), errPrefix string) (*mcp.CallToolResult, any, error) {
+// handlers that call a single API method and return its result.
+func callAPIAndReturnToolResult(ctx context.Context, call func(context.Context) (*mcp.CallToolResult, error), errPrefix string) (*mcp.CallToolResult, any, error) {
 	result, err := call(ctx)
 	if err != nil {
 		return newToolErrorResult(errPrefix + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return result, nil, nil
 }
 
 // AlertmanagersHandler handles the alertmanagers tool.
@@ -397,7 +396,7 @@ func (s *ServerContainer) ListRulesHandler(ctx context.Context, req *mcp.CallToo
 	if err != nil {
 		return newToolErrorResult("failed making rules api call: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return result, nil, nil
 }
 
 // ListTargetsHandler handles the list targets tool.
@@ -409,7 +408,7 @@ func (s *ServerContainer) ListTargetsHandler(ctx context.Context, req *mcp.CallT
 	if err != nil {
 		return newToolErrorResult("failed making targets api call: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return result, nil, nil
 }
 
 // WALReplayHandler handles the WAL replay status tool.
@@ -435,7 +434,7 @@ func (s *ServerContainer) CleanTombstonesHandler(ctx context.Context, req *mcp.C
 	}
 
 	logger.WarnContext(ctx, "clean tombstones completed successfully")
-	return newToolTextResult(result), nil, nil
+	return result, nil, nil
 }
 
 // DeleteSeriesHandler handles the delete series admin tool.
@@ -490,7 +489,7 @@ func (s *ServerContainer) SnapshotHandler(ctx context.Context, req *mcp.CallTool
 	}
 
 	logger.WarnContext(ctx, "snapshot completed successfully")
-	return newToolTextResult(result), nil, nil
+	return result, nil, nil
 }
 
 // Management API handlers
@@ -501,7 +500,7 @@ func (s *ServerContainer) HealthyHandler(ctx context.Context, req *mcp.CallToolR
 	if err != nil {
 		return newToolErrorResult("failed making healthy api call: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return result, nil, nil
 }
 
 // ReadyHandler handles the ready check tool.
@@ -510,7 +509,7 @@ func (s *ServerContainer) ReadyHandler(ctx context.Context, req *mcp.CallToolReq
 	if err != nil {
 		return newToolErrorResult("failed making ready api call: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return result, nil, nil
 }
 
 // ReloadHandler handles the reload config tool.
@@ -525,7 +524,7 @@ func (s *ServerContainer) ReloadHandler(ctx context.Context, req *mcp.CallToolRe
 	}
 
 	logger.WarnContext(ctx, "reload completed successfully")
-	return newToolTextResult(result), nil, nil
+	return result, nil, nil
 }
 
 // QuitHandler handles the quit/shutdown tool.
@@ -540,7 +539,7 @@ func (s *ServerContainer) QuitHandler(ctx context.Context, req *mcp.CallToolRequ
 	}
 
 	logger.WarnContext(ctx, "quit signal sent successfully - Prometheus is shutting down")
-	return newToolTextResult(result), nil, nil
+	return result, nil, nil
 }
 
 // Documentation tool handlers
@@ -689,11 +688,15 @@ func (s *ServerContainer) ThanosStoresHandler(ctx context.Context, req *mcp.Call
 	defer cancel()
 
 	path := "/api/v1/stores"
-	result, err := s.doHTTPRequest(ctx, http.MethodGet, rt, path, true)
+	data, err := s.doHTTPRequest(ctx, http.MethodGet, rt, path, true)
 	if err != nil {
 		return newToolErrorResult("failed getting stores from Thanos: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	result, err := s.newToolDataResult(data)
+	if err != nil {
+		return newToolErrorResult("failed getting stores from Thanos: " + err.Error()), nil, nil
+	}
+	return result, nil, nil
 }
 
 // Prometheus API call methods on ServerContainer
@@ -864,7 +867,7 @@ func (s *ServerContainer) labelValuesAPICall(ctx context.Context, label string, 
 	return s.formatListResult(strings.Join(lvals, "\n"), result, warnings, truncationLimit)
 }
 
-func (s *ServerContainer) metricMetadataAPICall(ctx context.Context, metric, limit string) (string, error) {
+func (s *ServerContainer) metricMetadataAPICall(ctx context.Context, metric, limit string) (*mcp.CallToolResult, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -881,7 +884,7 @@ func (s *ServerContainer) metricMetadataAPICall(ctx context.Context, metric, lim
 	if limit != "" {
 		n, err := strconv.Atoi(limit)
 		if err != nil {
-			return "", fmt.Errorf("failed to convert limit to int: %w", err)
+			return nil, fmt.Errorf("failed to convert limit to int: %w", err)
 		}
 		if n < 0 {
 			// In the `truncation_limit` field of other tools, `-1`
@@ -901,12 +904,12 @@ func (s *ServerContainer) metricMetadataAPICall(ctx context.Context, metric, lim
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("failed to get metric metadata from Prometheus: %w", wrapErrorIfNotFound(err, path))
+		return nil, fmt.Errorf("failed to get metric metadata from Prometheus: %w", wrapErrorIfNotFound(err, path))
 	}
 
 	encodedData, err := s.FormatOutput(mm)
 	if err != nil {
-		return "", fmt.Errorf("failed to encode metric metadata: %w", err)
+		return nil, fmt.Errorf("failed to encode metric metadata: %w", err)
 	}
 
 	// A full response means Prometheus hit `limit`. The API gives no "more
@@ -915,10 +918,11 @@ func (s *ServerContainer) metricMetadataAPICall(ctx context.Context, metric, lim
 		encodedData += displayTruncationWarning(limitInt)
 	}
 
-	return encodedData, nil
+	// The warning is for the text only: structured content is the data.
+	return s.newToolResult(encodedData, mm), nil
 }
 
-func (s *ServerContainer) targetsMetadataAPICall(ctx context.Context, matchTarget, metric, limit string) (string, error) {
+func (s *ServerContainer) targetsMetadataAPICall(ctx context.Context, matchTarget, metric, limit string) (*mcp.CallToolResult, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -935,7 +939,7 @@ func (s *ServerContainer) targetsMetadataAPICall(ctx context.Context, matchTarge
 	if limit != "" {
 		n, err := strconv.Atoi(limit)
 		if err != nil {
-			return "", fmt.Errorf("failed to convert limit to int: %w", err)
+			return nil, fmt.Errorf("failed to convert limit to int: %w", err)
 		}
 		if n < 0 {
 			// In the `truncation_limit` field of other tools, `-1`
@@ -955,25 +959,26 @@ func (s *ServerContainer) targetsMetadataAPICall(ctx context.Context, matchTarge
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("failed to get target metadata from Prometheus: %w", wrapErrorIfNotFound(err, path))
+		return nil, fmt.Errorf("failed to get target metadata from Prometheus: %w", wrapErrorIfNotFound(err, path))
 	}
 
 	encodedData, err := s.FormatOutput(tm)
 	if err != nil {
-		return "", fmt.Errorf("failed to encode target metadata: %w", err)
+		return nil, fmt.Errorf("failed to encode target metadata: %w", err)
 	}
 
 	if limitInt > 0 && len(tm) >= limitInt {
 		encodedData += displayTruncationWarning(limitInt)
 	}
 
-	return encodedData, nil
+	// The warning is for the text only: structured content is the data.
+	return s.newToolResult(encodedData, tm), nil
 }
 
 // doSimpleAPICall encapsulates the common pattern for Prometheus API calls that
 // take no parameters beyond context: get client, set timeout, record metrics,
 // call the API, and format the result.
-func (s *ServerContainer) doSimpleAPICall(ctx context.Context, path, errMsg string, call func(context.Context, promv1.API) (any, error)) (string, error) {
+func (s *ServerContainer) doSimpleAPICall(ctx context.Context, path, errMsg string, call func(context.Context, promv1.API) (any, error)) (*mcp.CallToolResult, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -983,62 +988,62 @@ func (s *ServerContainer) doSimpleAPICall(ctx context.Context, path, errMsg stri
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("%s: %w", errMsg, wrapErrorIfNotFound(err, path))
+		return nil, fmt.Errorf("%s: %w", errMsg, wrapErrorIfNotFound(err, path))
 	}
 
-	return s.FormatOutput(result)
+	return s.newToolDataResult(result)
 }
 
-func (s *ServerContainer) alertmanagersAPICall(ctx context.Context) (string, error) {
+func (s *ServerContainer) alertmanagersAPICall(ctx context.Context) (*mcp.CallToolResult, error) {
 	return s.doSimpleAPICall(ctx, "/api/v1/alertmanagers", "failed to get alertmanager status from Prometheus",
 		func(ctx context.Context, client promv1.API) (any, error) {
 			return client.AlertManagers(ctx)
 		})
 }
 
-func (s *ServerContainer) flagsAPICall(ctx context.Context) (string, error) {
+func (s *ServerContainer) flagsAPICall(ctx context.Context) (*mcp.CallToolResult, error) {
 	return s.doSimpleAPICall(ctx, "/api/v1/status/flags", "failed to get runtime flags from Prometheus",
 		func(ctx context.Context, client promv1.API) (any, error) {
 			return client.Flags(ctx)
 		})
 }
 
-func (s *ServerContainer) listAlertsAPICall(ctx context.Context) (string, error) {
+func (s *ServerContainer) listAlertsAPICall(ctx context.Context) (*mcp.CallToolResult, error) {
 	return s.doSimpleAPICall(ctx, "/api/v1/alerts", "failed to get alerts from Prometheus",
 		func(ctx context.Context, client promv1.API) (any, error) {
 			return client.Alerts(ctx)
 		})
 }
 
-func (s *ServerContainer) tsdbStatsAPICall(ctx context.Context) (string, error) {
+func (s *ServerContainer) tsdbStatsAPICall(ctx context.Context) (*mcp.CallToolResult, error) {
 	return s.doSimpleAPICall(ctx, "/api/v1/status/tsdb", "failed to get tsdb stats from Prometheus",
 		func(ctx context.Context, client promv1.API) (any, error) {
 			return client.TSDB(ctx)
 		})
 }
 
-func (s *ServerContainer) buildinfoAPICall(ctx context.Context) (string, error) {
+func (s *ServerContainer) buildinfoAPICall(ctx context.Context) (*mcp.CallToolResult, error) {
 	return s.doSimpleAPICall(ctx, "/api/v1/status/buildinfo", "failed to get build info from Prometheus",
 		func(ctx context.Context, client promv1.API) (any, error) {
 			return client.Buildinfo(ctx)
 		})
 }
 
-func (s *ServerContainer) configAPICall(ctx context.Context) (string, error) {
+func (s *ServerContainer) configAPICall(ctx context.Context) (*mcp.CallToolResult, error) {
 	return s.doSimpleAPICall(ctx, "/api/v1/status/config", "failed to get configuration from Prometheus",
 		func(ctx context.Context, client promv1.API) (any, error) {
 			return client.Config(ctx)
 		})
 }
 
-func (s *ServerContainer) runtimeinfoAPICall(ctx context.Context) (string, error) {
+func (s *ServerContainer) runtimeinfoAPICall(ctx context.Context) (*mcp.CallToolResult, error) {
 	return s.doSimpleAPICall(ctx, "/api/v1/status/runtimeinfo", "failed to get runtime info from Prometheus",
 		func(ctx context.Context, client promv1.API) (any, error) {
 			return client.Runtimeinfo(ctx)
 		})
 }
 
-func (s *ServerContainer) rulesAPICall(ctx context.Context, input ListRulesInput) (string, error) {
+func (s *ServerContainer) rulesAPICall(ctx context.Context, input ListRulesInput) (*mcp.CallToolResult, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -1049,17 +1054,17 @@ func (s *ServerContainer) rulesAPICall(ctx context.Context, input ListRulesInput
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("failed to get rules from Prometheus: %w", wrapErrorIfNotFound(err, path))
+		return nil, fmt.Errorf("failed to get rules from Prometheus: %w", wrapErrorIfNotFound(err, path))
 	}
 
-	encodedData, err := s.FormatOutput(input.filter(res))
+	result, err := s.newToolDataResult(input.filter(res))
 	if err != nil {
-		return "", fmt.Errorf("failed to encode rules: %w", err)
+		return nil, fmt.Errorf("failed to encode rules: %w", err)
 	}
-	return encodedData, nil
+	return result, nil
 }
 
-func (s *ServerContainer) targetsAPICall(ctx context.Context, input ListTargetsInput) (string, error) {
+func (s *ServerContainer) targetsAPICall(ctx context.Context, input ListTargetsInput) (*mcp.CallToolResult, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -1070,24 +1075,24 @@ func (s *ServerContainer) targetsAPICall(ctx context.Context, input ListTargetsI
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("failed to get targets from Prometheus: %w", wrapErrorIfNotFound(err, path))
+		return nil, fmt.Errorf("failed to get targets from Prometheus: %w", wrapErrorIfNotFound(err, path))
 	}
 
-	encodedData, err := s.FormatOutput(input.filter(res))
+	result, err := s.newToolDataResult(input.filter(res))
 	if err != nil {
-		return "", fmt.Errorf("failed to encode targets: %w", err)
+		return nil, fmt.Errorf("failed to encode targets: %w", err)
 	}
-	return encodedData, nil
+	return result, nil
 }
 
-func (s *ServerContainer) walReplayAPICall(ctx context.Context) (string, error) {
+func (s *ServerContainer) walReplayAPICall(ctx context.Context) (*mcp.CallToolResult, error) {
 	return s.doSimpleAPICall(ctx, "/api/v1/status/walreplay", "failed to get WAL replay status from Prometheus",
 		func(ctx context.Context, client promv1.API) (any, error) {
 			return client.WalReplay(ctx)
 		})
 }
 
-func (s *ServerContainer) cleanTombstonesAPICall(ctx context.Context) (string, error) {
+func (s *ServerContainer) cleanTombstonesAPICall(ctx context.Context) (*mcp.CallToolResult, error) {
 	return s.doSimpleAPICall(ctx, "/api/v1/admin/tsdb/clean_tombstones", "failed to clean tombstones from Prometheus",
 		func(ctx context.Context, client promv1.API) (any, error) {
 			return "success", client.CleanTombstones(ctx)
@@ -1111,7 +1116,7 @@ func (s *ServerContainer) deleteSeriesAPICall(ctx context.Context, matches []str
 	return "success", nil
 }
 
-func (s *ServerContainer) snapshotAPICall(ctx context.Context, skipHead bool) (string, error) {
+func (s *ServerContainer) snapshotAPICall(ctx context.Context, skipHead bool) (*mcp.CallToolResult, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -1122,35 +1127,45 @@ func (s *ServerContainer) snapshotAPICall(ctx context.Context, skipHead bool) (s
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("failed to create Prometheus snapshot: %w", wrapErrorIfNotFound(err, path))
+		return nil, fmt.Errorf("failed to create Prometheus snapshot: %w", wrapErrorIfNotFound(err, path))
 	}
 
-	return s.FormatOutput(ss)
+	return s.newToolDataResult(ss)
 }
 
-func (s *ServerContainer) doManagementAPICall(ctx context.Context, method, path string) (string, error) {
+// doManagementAPICall calls a /-/... endpoint. The plain-text response body is
+// the result: its encoded form, trimmed, as text content, and the trimmed body
+// itself as structured content.
+func (s *ServerContainer) doManagementAPICall(ctx context.Context, method, path string) (*mcp.CallToolResult, error) {
 	_, rt := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
 
 	data, err := s.doHTTPRequest(ctx, method, rt, path, false)
 	if err != nil {
-		return "", fmt.Errorf("failed to make Prometheus Management API call to %s: %w", path, err)
+		return nil, fmt.Errorf("failed to make Prometheus Management API call to %s: %w", path, err)
 	}
 
-	return strings.Trim(data, "\n\""), nil
+	text, err := s.FormatOutput(data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to make Prometheus Management API call to %s: %w", path, err)
+	}
+	body, _ := data.(string)
+	return s.newToolResult(strings.Trim(text, "\n\""), strings.TrimSpace(body)), nil
 }
 
-// doHTTPRequest makes an HTTP request using the provided round tripper.
-func (s *ServerContainer) doHTTPRequest(ctx context.Context, method string, rt http.RoundTripper, requestPath string, expectJSON bool) (string, error) {
+// doHTTPRequest makes an HTTP request using the provided round tripper. It
+// returns the response body decoded as JSON when expectJSON is set, and as a
+// string otherwise; callers encode it for the tool result.
+func (s *ServerContainer) doHTTPRequest(ctx context.Context, method string, rt http.RoundTripper, requestPath string, expectJSON bool) (any, error) {
 	fullPath, err := url.JoinPath(s.prometheusURL, requestPath)
 	if err != nil {
-		return "", fmt.Errorf("failed to construct URL for request: %w", err)
+		return nil, fmt.Errorf("failed to construct URL for request: %w", err)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, fullPath, nil)
 	if err != nil {
-		return "", fmt.Errorf("failed to create HTTP request: %w", err)
+		return nil, fmt.Errorf("failed to create HTTP request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
 
@@ -1166,7 +1181,7 @@ func (s *ServerContainer) doHTTPRequest(ctx context.Context, method string, rt h
 	startTs := time.Now()
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("failed to make HTTP request: %w", err)
+		return nil, fmt.Errorf("failed to make HTTP request: %w", err)
 	}
 	defer resp.Body.Close()
 	metricAPICallDuration.With(prometheus.Labels{"target_path": requestPath}).Observe(time.Since(startTs).Seconds())
@@ -1174,30 +1189,30 @@ func (s *ServerContainer) doHTTPRequest(ctx context.Context, method string, rt h
 	if resp.StatusCode != http.StatusOK {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": requestPath}).Inc()
 		if resp.StatusCode == http.StatusNotFound {
-			return "", &ErrEndpointNotSupported{
+			return nil, &ErrEndpointNotSupported{
 				Endpoint:   requestPath,
 				StatusCode: resp.StatusCode,
 			}
 		}
-		return "", fmt.Errorf("received non-ok HTTP status code: %d", resp.StatusCode)
+		return nil, fmt.Errorf("received non-ok HTTP status code: %d", resp.StatusCode)
 	}
 
 	// TODO(@tjhop): add an io.LimitReader and enforce max response body
 	// size? Should it be user configurable (flag)?
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("failed to read response body: %w", err)
+		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}
 
 	var data any
 	if expectJSON {
 		err = json.Unmarshal(body, &data)
 		if err != nil {
-			return "", fmt.Errorf("failed to unmarshal JSON response: %w", err)
+			return nil, fmt.Errorf("failed to unmarshal JSON response: %w", err)
 		}
 	} else {
 		data = string(body)
 	}
 
-	return s.FormatOutput(data)
+	return data, nil
 }

@@ -4435,3 +4435,206 @@ func TestListToolsStructuredOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestDataToolsStructuredOutput(t *testing.T) {
+	t.Parallel()
+
+	rules := promv1.RulesResult{Groups: []promv1.RuleGroup{{
+		Name: "example",
+		File: "rules.yml",
+		Rules: promv1.Rules{
+			promv1.AlertingRule{Name: "HighErrorRate", State: "firing", Health: promv1.RuleHealthGood},
+			promv1.RecordingRule{Name: "job:http_requests:rate5m", Health: promv1.RuleHealthGood},
+		},
+	}}}
+	filteredRules := promv1.RulesResult{Groups: []promv1.RuleGroup{{
+		Name:  "example",
+		File:  "rules.yml",
+		Rules: promv1.Rules{promv1.AlertingRule{Name: "HighErrorRate", State: "firing", Health: promv1.RuleHealthGood}},
+	}}}
+	filteredRulesJSON, err := json.Marshal(filteredRules)
+	require.NoError(t, err)
+
+	mockAPI := &MockPrometheusAPI{
+		FlagsFunc: func(ctx context.Context) (promv1.FlagsResult, error) {
+			return promv1.FlagsResult{"storage.tsdb.retention.time": "15d"}, nil
+		},
+		AlertsFunc: func(ctx context.Context) (promv1.AlertsResult, error) {
+			return promv1.AlertsResult{Alerts: []promv1.Alert{{
+				Labels: model.LabelSet{"alertname": "HighErrorRate"},
+				State:  promv1.AlertStateFiring,
+				Value:  "1",
+			}}}, nil
+		},
+		MetadataFunc: func(ctx context.Context, metric string, limit string) (map[string][]promv1.Metadata, error) {
+			return map[string][]promv1.Metadata{
+				"up": {{Type: "gauge", Help: "Target is up.", Unit: ""}},
+			}, nil
+		},
+		RulesFunc: func(ctx context.Context, matches []string) (promv1.RulesResult, error) {
+			return rules, nil
+		},
+	}
+	healthyRT := &mockRoundTripper{RoundTripFunc: func(req *http.Request) (*http.Response, error) {
+		return newMockHTTPResponse(http.StatusOK, "Prometheus Server is Healthy.\n"), nil
+	}}
+
+	testCases := []struct {
+		name         string
+		call         func(*ServerContainer) *mcpsdk.CallToolResult
+		expectedText string
+		expectedJSON string
+	}{
+		{
+			name: "flags (map)",
+			call: func(c *ServerContainer) *mcpsdk.CallToolResult {
+				return callToolForStructuredOutput(t, c, flagsToolDef, (*ServerContainer).FlagsHandler, map[string]any{})
+			},
+			expectedText: `{"storage.tsdb.retention.time":"15d"}`,
+			expectedJSON: `{"storage.tsdb.retention.time": "15d"}`,
+		},
+		{
+			name: "list_alerts (struct)",
+			call: func(c *ServerContainer) *mcpsdk.CallToolResult {
+				return callToolForStructuredOutput(t, c, listAlertsToolDef, (*ServerContainer).ListAlertsHandler, map[string]any{})
+			},
+			// promv1.Alert has no json tags but activeAt's: text and
+			// structured content both carry the Go field names.
+			expectedText: `{"alerts":[{"activeAt":"0001-01-01T00:00:00Z","Annotations":null,"Labels":{"alertname":"HighErrorRate"},"State":"firing","Value":"1"}]}`,
+			expectedJSON: `{"alerts": [{"activeAt": "0001-01-01T00:00:00Z", "Annotations": null, "Labels": {"alertname": "HighErrorRate"}, "State": "firing", "Value": "1"}]}`,
+		},
+		{
+			name: "metric_metadata: truncation warning is text only",
+			call: func(c *ServerContainer) *mcpsdk.CallToolResult {
+				return callToolForStructuredOutput(t, c, metricMetadataToolDef, (*ServerContainer).MetricMetadataHandler, map[string]any{"limit": "1"})
+			},
+			expectedText: `{"up":[{"type":"gauge","help":"Target is up.","unit":""}]}` + displayTruncationWarning(1),
+			expectedJSON: `{"up": [{"type": "gauge", "help": "Target is up.", "unit": ""}]}`,
+		},
+		{
+			name: "list_rules: the filtered value",
+			call: func(c *ServerContainer) *mcpsdk.CallToolResult {
+				return callToolForStructuredOutput(t, c, listRulesToolDef, (*ServerContainer).ListRulesHandler, map[string]any{"type": "alerting"})
+			},
+			expectedText: string(filteredRulesJSON),
+			expectedJSON: string(filteredRulesJSON),
+		},
+		{
+			name: "healthy (string)",
+			call: func(c *ServerContainer) *mcpsdk.CallToolResult {
+				c.defaultRT = healthyRT
+				return callToolForStructuredOutput(t, c, healthyToolDef, (*ServerContainer).HealthyHandler, map[string]any{})
+			},
+			// The text keeps its pre-existing form: the JSON-encoded
+			// body with the quotes trimmed.
+			expectedText: `Prometheus Server is Healthy.\n`,
+			expectedJSON: `{"result": "Prometheus Server is Healthy."}`,
+		},
+		{
+			name: "clean_tombstones (string)",
+			call: func(c *ServerContainer) *mcpsdk.CallToolResult {
+				c.tsdbAdminToolsEnabled = true
+				return callToolForStructuredOutput(t, c, cleanTombstonesToolDef, (*ServerContainer).CleanTombstonesHandler, map[string]any{})
+			},
+			expectedText: `"success"`,
+			expectedJSON: `{"result": "success"}`,
+		},
+	}
+
+	for _, tc := range testCases {
+		for _, enabled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/structured=%t", tc.name, enabled), func(t *testing.T) {
+				t.Parallel()
+
+				container := newTestContainer(mockAPI)
+				container.structuredOutputEnabled = enabled
+				result := tc.call(container)
+
+				require.False(t, result.IsError, mcptest.GetResultText(result))
+				require.Len(t, result.Content, 1)
+				require.Equal(t, tc.expectedText, mcptest.GetResultText(result))
+				if !enabled {
+					require.Nil(t, result.StructuredContent)
+					return
+				}
+				require.JSONEq(t, tc.expectedJSON, structuredContentJSON(t, result))
+			})
+		}
+	}
+}
+
+func TestDataToolsStructuredOutputErrorResult(t *testing.T) {
+	t.Parallel()
+
+	mockAPI := &MockPrometheusAPI{
+		FlagsFunc: func(ctx context.Context) (promv1.FlagsResult, error) {
+			return nil, errors.New("prometheus exploded")
+		},
+	}
+	container := newTestContainer(mockAPI)
+	container.structuredOutputEnabled = true
+
+	result := callToolForStructuredOutput(t, container, flagsToolDef, (*ServerContainer).FlagsHandler, map[string]any{})
+	require.True(t, result.IsError)
+	require.Nil(t, result.StructuredContent)
+
+	// A filter validation error carries none either.
+	result = callToolForStructuredOutput(t, container, listRulesToolDef, (*ServerContainer).ListRulesHandler, map[string]any{"type": "bogus"})
+	require.True(t, result.IsError)
+	require.Nil(t, result.StructuredContent)
+}
+
+func TestNewToolDataResultWithToon(t *testing.T) {
+	t.Parallel()
+
+	data := promv1.FlagsResult{"storage.tsdb.retention.time": "15d"}
+
+	container := newTestContainer(nil)
+	container.toonOutputEnabled = true
+	container.structuredOutputEnabled = true
+
+	result, err := container.newToolDataResult(data)
+	require.NoError(t, err)
+	toonText, err := container.FormatOutput(data)
+	require.NoError(t, err)
+	require.Equal(t, toonText, mcptest.GetResultText(result))
+	require.Equal(t, data, result.StructuredContent)
+}
+
+func TestStructuredObject(t *testing.T) {
+	t.Parallel()
+
+	type object struct {
+		A int `json:"a"`
+	}
+	var nilMap map[string]int
+	var nilPtr *object
+
+	testCases := []struct {
+		name     string
+		data     any
+		expected string
+	}{
+		{name: "struct", data: object{A: 1}, expected: `{"a": 1}`},
+		{name: "pointer to struct", data: &object{A: 1}, expected: `{"a": 1}`},
+		{name: "map", data: map[string]int{"a": 1}, expected: `{"a": 1}`},
+		{name: "empty map", data: map[string]int{}, expected: `{}`},
+		{name: "nil map", data: nilMap, expected: `{"result": null}`},
+		{name: "nil pointer", data: nilPtr, expected: `{"result": null}`},
+		{name: "nil", data: nil, expected: `{"result": null}`},
+		{name: "slice", data: []string{"a", "b"}, expected: `{"result": ["a", "b"]}`},
+		{name: "string", data: "success", expected: `{"result": "success"}`},
+		{name: "number", data: 42, expected: `{"result": 42}`},
+		{name: "struct marshalling to an array", data: &model.Scalar{Value: 1, Timestamp: 1000}, expected: `{"result": [1, "1"]}`},
+		{name: "map type with custom marshalling", data: model.LabelSet{"a": "b"}, expected: `{"a": "b"}`},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b, err := json.Marshal(structuredObject(tc.data))
+			require.NoError(t, err)
+			require.JSONEq(t, tc.expected, string(b))
+		})
+	}
+}
