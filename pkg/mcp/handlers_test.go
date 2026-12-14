@@ -2865,47 +2865,50 @@ func TestAPILimit(t *testing.T) {
 
 	testCases := []struct {
 		name     string
-		call     func() (string, error)
+		call     func() error
 		expected string
 	}{
 		{
 			name:     "query",
-			call:     func() (string, error) { return container.queryAPICall(ctx, "up", start, 7) },
+			call:     func() error { _, _, err := container.queryAPICall(ctx, "up", start, 7); return err },
 			expected: "8",
 		},
 		{
 			name: "truncation disabled sends no limit",
-			call: func() (string, error) { return container.queryAPICall(ctx, "up", start, 0) },
+			call: func() error { _, _, err := container.queryAPICall(ctx, "up", start, 0); return err },
 		},
 		{
 			name: "no room for the extra entry sends no limit",
-			call: func() (string, error) { return container.queryAPICall(ctx, "up", start, math.MaxInt) },
+			call: func() error { _, _, err := container.queryAPICall(ctx, "up", start, math.MaxInt); return err },
 		},
 		{
-			name:     "range_query",
-			call:     func() (string, error) { return container.rangeQueryAPICall(ctx, "up", start, end, time.Minute, 7) },
+			name: "range_query",
+			call: func() error {
+				_, _, err := container.rangeQueryAPICall(ctx, "up", start, end, time.Minute, 7)
+				return err
+			},
 			expected: "8",
 		},
 		{
 			name:     "series",
-			call:     func() (string, error) { return container.seriesAPICall(ctx, []string{"up"}, start, end, 7) },
+			call:     func() error { _, _, err := container.seriesAPICall(ctx, []string{"up"}, start, end, 7); return err },
 			expected: "8",
 		},
 		{
 			name:     "label_names",
-			call:     func() (string, error) { return container.labelNamesAPICall(ctx, nil, start, end, 7) },
+			call:     func() error { _, _, err := container.labelNamesAPICall(ctx, nil, start, end, 7); return err },
 			expected: "8",
 		},
 		{
 			name:     "label_values",
-			call:     func() (string, error) { return container.labelValuesAPICall(ctx, "job", nil, start, end, 7) },
+			call:     func() error { _, _, err := container.labelValuesAPICall(ctx, "job", nil, start, end, 7); return err },
 			expected: "8",
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := tc.call()
+			err := tc.call()
 			require.ErrorContains(t, err, "request captured")
 			require.Equal(t, tc.expected, gotLimit)
 		})
@@ -4081,4 +4084,354 @@ func TestHandleReady(t *testing.T) {
 	rec = httptest.NewRecorder()
 	s.HandleReady().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/-/ready", nil))
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}
+
+// Structured output (--mcp.enable-structured-output) tests.
+
+// callToolForStructuredOutput registers one tool, backed by container, on an
+// in-memory MCP server and calls it.
+func callToolForStructuredOutput[In any](
+	t *testing.T,
+	container *ServerContainer,
+	tool *mcpsdk.Tool,
+	handler func(*ServerContainer, context.Context, *mcpsdk.CallToolRequest, In) (*mcpsdk.CallToolResult, any, error),
+	args map[string]any,
+) *mcpsdk.CallToolResult {
+	t.Helper()
+	ts := mcptest.NewTestServer(t)
+	mcptest.AddTool(ts, tool, func(ctx context.Context, req *mcpsdk.CallToolRequest, in In) (*mcpsdk.CallToolResult, any, error) {
+		return handler(container, ctx, req, in)
+	})
+	result, err := ts.CallTool(ts.Context(), tool.Name, args)
+	require.NoError(t, err)
+	return result
+}
+
+// structuredContentJSON returns the structured content of a tool result, as
+// received by the client, marshalled back to JSON.
+func structuredContentJSON(t *testing.T, result *mcpsdk.CallToolResult) string {
+	t.Helper()
+	require.NotNil(t, result.StructuredContent, "expected structured content")
+	b, err := json.Marshal(result.StructuredContent)
+	require.NoError(t, err)
+	return string(b)
+}
+
+// Mock data for the structured output tests, and the text content the
+// query tools return for it (unchanged by structured output).
+var (
+	structuredTestMatrix = model.Matrix{
+		{
+			Metric: model.Metric{"__name__": "up", "job": "prometheus", "instance": "a"},
+			Values: []model.SamplePair{
+				{Timestamp: model.TimeFromUnix(1756143048), Value: 1},
+				{Timestamp: model.TimeFromUnix(1756143063), Value: model.SampleValue(math.NaN())},
+			},
+		},
+		{
+			Metric: model.Metric{"__name__": "up", "job": "prometheus", "instance": "b"},
+			Values: []model.SamplePair{
+				{Timestamp: model.TimeFromUnix(1756143048), Value: 0},
+			},
+		},
+	}
+	structuredTestMatrixText = `{"result":"up{instance=\"a\", job=\"prometheus\"} =\u003e\n1 @[1756143048]\nNaN @[1756143063]\nup{instance=\"b\", job=\"prometheus\"} =\u003e\n0 @[1756143048]","warnings":null}`
+	structuredTestMatrixJSON = `{
+		"resultType": "matrix",
+		"result": [
+			{"metric": {"__name__": "up", "instance": "a", "job": "prometheus"}, "values": [[1756143048, "1"], [1756143063, "NaN"]]},
+			{"metric": {"__name__": "up", "instance": "b", "job": "prometheus"}, "values": [[1756143048, "0"]]}
+		]
+	}`
+
+	structuredTestVector = model.Vector{
+		{Metric: model.Metric{"__name__": "up", "job": "prometheus"}, Value: 1, Timestamp: model.TimeFromUnix(1756143048)},
+	}
+	structuredTestVectorText = `{"result":"up{job=\"prometheus\"} =\u003e 1 @[1756143048]","warnings":null}`
+	structuredTestVectorJSON = `{
+		"resultType": "vector",
+		"result": [{"metric": {"__name__": "up", "job": "prometheus"}, "value": [1756143048, "1"]}]
+	}`
+
+	structuredTestScalar     = &model.Scalar{Value: 1756143048, Timestamp: model.TimeFromUnix(1756143048)}
+	structuredTestScalarText = `{"result":"scalar: 1756143048 @[1756143048]","warnings":null}`
+	structuredTestScalarJSON = `{"resultType": "scalar", "result": [1756143048, "1756143048"]}`
+)
+
+func structuredTestQueryMock(v model.Value, warnings promv1.Warnings) *MockPrometheusAPI {
+	return &MockPrometheusAPI{
+		QueryFunc: func(ctx context.Context, query string, ts time.Time, opts ...promv1.Option) (model.Value, promv1.Warnings, error) {
+			return v, warnings, nil
+		},
+		QueryRangeFunc: func(ctx context.Context, query string, r promv1.Range, opts ...promv1.Option) (model.Value, promv1.Warnings, error) {
+			return v, warnings, nil
+		},
+	}
+}
+
+func TestQueryToolsStructuredOutput(t *testing.T) {
+	t.Parallel()
+
+	queryArgs := map[string]any{"query": "up", "timestamp": "1756143048"}
+	rangeArgs := map[string]any{"query": "up", "start_time": "1756143000", "end_time": "1756143100", "step": "15s"}
+
+	testCases := []struct {
+		name         string
+		rangeQuery   bool
+		value        model.Value
+		warnings     promv1.Warnings
+		expectedText string
+		expectedJSON string
+	}{
+		{
+			name:         "range_query matrix",
+			rangeQuery:   true,
+			value:        structuredTestMatrix,
+			expectedText: structuredTestMatrixText,
+			expectedJSON: structuredTestMatrixJSON,
+		},
+		{
+			name:         "query vector",
+			value:        structuredTestVector,
+			expectedText: structuredTestVectorText,
+			expectedJSON: structuredTestVectorJSON,
+		},
+		{
+			name:         "query scalar",
+			value:        structuredTestScalar,
+			expectedText: structuredTestScalarText,
+			expectedJSON: structuredTestScalarJSON,
+		},
+		{
+			name:         "range_query with warnings",
+			rangeQuery:   true,
+			value:        structuredTestMatrix,
+			warnings:     promv1.Warnings{"range query warning"},
+			expectedText: strings.Replace(structuredTestMatrixText, `"warnings":null`, `"warnings":["range query warning"]`, 1),
+			expectedJSON: strings.Replace(structuredTestMatrixJSON, "\n\t\t]\n", "\n\t\t],\n\t\t\"warnings\": [\"range query warning\"]\n", 1),
+		},
+		{
+			name:         "query with warnings",
+			value:        structuredTestVector,
+			warnings:     promv1.Warnings{"query warning"},
+			expectedText: strings.Replace(structuredTestVectorText, `"warnings":null`, `"warnings":["query warning"]`, 1),
+			expectedJSON: `{
+				"resultType": "vector",
+				"result": [{"metric": {"__name__": "up", "job": "prometheus"}, "value": [1756143048, "1"]}],
+				"warnings": ["query warning"]
+			}`,
+		},
+	}
+
+	for _, tc := range testCases {
+		for _, enabled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/structured=%t", tc.name, enabled), func(t *testing.T) {
+				t.Parallel()
+
+				container := newTestContainer(structuredTestQueryMock(tc.value, tc.warnings))
+				container.structuredOutputEnabled = enabled
+
+				var result *mcpsdk.CallToolResult
+				if tc.rangeQuery {
+					result = callToolForStructuredOutput(t, container, rangeQueryToolDef, (*ServerContainer).RangeQueryHandler, rangeArgs)
+				} else {
+					result = callToolForStructuredOutput(t, container, queryToolDef, (*ServerContainer).QueryHandler, queryArgs)
+				}
+
+				require.False(t, result.IsError)
+				// The text content is the same with and without
+				// structured output: exactly what the tool returned
+				// before structured output existed.
+				require.Len(t, result.Content, 1)
+				require.Equal(t, tc.expectedText, mcptest.GetResultText(result))
+
+				if !enabled {
+					require.Nil(t, result.StructuredContent)
+					return
+				}
+				require.JSONEq(t, tc.expectedJSON, structuredContentJSON(t, result))
+			})
+		}
+	}
+}
+
+func TestQueryToolsStructuredOutputNativeHistogram(t *testing.T) {
+	t.Parallel()
+
+	h := &model.SampleHistogram{
+		Count: 3,
+		Sum:   4.5,
+		Buckets: model.HistogramBuckets{
+			{Boundaries: 0, Lower: 0, Upper: 1, Count: 1},
+			{Boundaries: 0, Lower: 1, Upper: 2, Count: 2},
+		},
+	}
+	matrix := model.Matrix{{
+		Metric:     model.Metric{"__name__": "rpc_duration_seconds"},
+		Histograms: []model.SampleHistogramPair{{Timestamp: model.TimeFromUnix(1756143048), Histogram: h}},
+	}}
+
+	container := newTestContainer(structuredTestQueryMock(matrix, nil))
+	container.structuredOutputEnabled = true
+	result := callToolForStructuredOutput(t, container, rangeQueryToolDef, (*ServerContainer).RangeQueryHandler,
+		map[string]any{"query": "rpc_duration_seconds", "start_time": "1756143000", "end_time": "1756143100", "step": "15s"})
+
+	require.False(t, result.IsError)
+	require.JSONEq(t, `{
+		"resultType": "matrix",
+		"result": [{
+			"metric": {"__name__": "rpc_duration_seconds"},
+			"histograms": [[1756143048, {"count": "3", "sum": "4.5", "buckets": [[0, "0", "1", "1"], [0, "1", "2", "2"]]}]]
+		}]
+	}`, structuredContentJSON(t, result))
+}
+
+func TestQueryToolsStructuredOutputTruncation(t *testing.T) {
+	t.Parallel()
+
+	container := newTestContainer(structuredTestQueryMock(structuredTestMatrix, nil))
+	container.structuredOutputEnabled = true
+
+	// The mock ignores the API limit, like a backend that does not support
+	// it: the text is cut by lines, the structured content is not.
+	result := callToolForStructuredOutput(t, container, rangeQueryToolDef, (*ServerContainer).RangeQueryHandler, map[string]any{
+		"query": "up", "start_time": "1756143000", "end_time": "1756143100", "step": "15s",
+		"truncation_limit": 2,
+	})
+	require.False(t, result.IsError)
+
+	var text queryAPIResponse
+	require.NoError(t, json.Unmarshal([]byte(mcptest.GetResultText(result)), &text))
+	require.Equal(t, "up{instance=\"a\", job=\"prometheus\"} =>\n1 @[1756143048]\n"+displayTruncationWarning(2), text.Result)
+
+	require.JSONEq(t, structuredTestMatrixJSON, structuredContentJSON(t, result))
+}
+
+func TestQueryToolsStructuredOutputWithToon(t *testing.T) {
+	t.Parallel()
+
+	args := map[string]any{"query": "up", "timestamp": "1756143048"}
+
+	toonOnly := newTestContainer(structuredTestQueryMock(structuredTestVector, nil))
+	toonOnly.toonOutputEnabled = true
+	toonResult := callToolForStructuredOutput(t, toonOnly, queryToolDef, (*ServerContainer).QueryHandler, args)
+	require.Nil(t, toonResult.StructuredContent)
+
+	both := newTestContainer(structuredTestQueryMock(structuredTestVector, nil))
+	both.toonOutputEnabled = true
+	both.structuredOutputEnabled = true
+	result := callToolForStructuredOutput(t, both, queryToolDef, (*ServerContainer).QueryHandler, args)
+
+	require.False(t, result.IsError)
+	text := mcptest.GetResultText(result)
+	require.Equal(t, mcptest.GetResultText(toonResult), text, "TOON text must not change with structured output")
+	require.NotEqual(t, structuredTestVectorText, text, "text should be TOON, not JSON")
+	require.False(t, json.Valid([]byte(text)), "text should be TOON, not JSON")
+	// Structured content is JSON regardless of TOON.
+	require.JSONEq(t, structuredTestVectorJSON, structuredContentJSON(t, result))
+}
+
+func TestQueryToolsStructuredOutputErrorResult(t *testing.T) {
+	t.Parallel()
+
+	mockAPI := &MockPrometheusAPI{
+		QueryFunc: func(ctx context.Context, query string, ts time.Time, opts ...promv1.Option) (model.Value, promv1.Warnings, error) {
+			return nil, nil, errors.New("prometheus exploded")
+		},
+	}
+	container := newTestContainer(mockAPI)
+	container.structuredOutputEnabled = true
+
+	result := callToolForStructuredOutput(t, container, queryToolDef, (*ServerContainer).QueryHandler, map[string]any{"query": "up"})
+	require.True(t, result.IsError)
+	require.Contains(t, mcptest.GetResultText(result), "prometheus exploded")
+	require.Nil(t, result.StructuredContent)
+
+	// Input errors, caught before any API call, carry none either.
+	result = callToolForStructuredOutput(t, container, queryToolDef, (*ServerContainer).QueryHandler, map[string]any{"query": "up", "timestamp": "not-a-time"})
+	require.True(t, result.IsError)
+	require.Nil(t, result.StructuredContent)
+}
+
+func TestListToolsStructuredOutput(t *testing.T) {
+	t.Parallel()
+
+	mockAPI := &MockPrometheusAPI{
+		LabelValuesFunc: func(ctx context.Context, label string, matches []string, startTime time.Time, endTime time.Time, opts ...promv1.Option) (model.LabelValues, promv1.Warnings, error) {
+			return model.LabelValues{"prometheus", "node"}, nil, nil
+		},
+		LabelNamesFunc: func(ctx context.Context, matches []string, startTime time.Time, endTime time.Time, opts ...promv1.Option) (model.LabelNames, promv1.Warnings, error) {
+			return model.LabelNames{"__name__", "job"}, promv1.Warnings{"label names warning"}, nil
+		},
+		SeriesFunc: func(ctx context.Context, matches []string, startTime time.Time, endTime time.Time, opts ...promv1.Option) ([]model.LabelSet, promv1.Warnings, error) {
+			return []model.LabelSet{{"__name__": "up", "job": "prometheus"}}, nil, nil
+		},
+		QueryExemplarsFunc: func(ctx context.Context, query string, startTime time.Time, endTime time.Time) ([]promv1.ExemplarQueryResult, error) {
+			return []promv1.ExemplarQueryResult{{
+				SeriesLabels: model.LabelSet{"__name__": "http_requests_total"},
+				Exemplars:    []promv1.Exemplar{{Labels: model.LabelSet{"trace_id": "abc"}, Value: 1, Timestamp: model.TimeFromUnix(1756143048)}},
+			}}, nil
+		},
+	}
+
+	type call func(*ServerContainer) *mcpsdk.CallToolResult
+	testCases := []struct {
+		name         string
+		call         call
+		expectedText string
+		expectedJSON string
+	}{
+		{
+			name: "label_values",
+			call: func(c *ServerContainer) *mcpsdk.CallToolResult {
+				return callToolForStructuredOutput(t, c, labelValuesToolDef, (*ServerContainer).LabelValuesHandler, map[string]any{"label": "job"})
+			},
+			expectedText: `{"result":"prometheus\nnode","warnings":null}`,
+			expectedJSON: `{"result": ["prometheus", "node"]}`,
+		},
+		{
+			name: "label_names with warnings",
+			call: func(c *ServerContainer) *mcpsdk.CallToolResult {
+				return callToolForStructuredOutput(t, c, labelNamesToolDef, (*ServerContainer).LabelNamesHandler, map[string]any{})
+			},
+			expectedText: `{"result":"__name__\njob","warnings":["label names warning"]}`,
+			expectedJSON: `{"result": ["__name__", "job"], "warnings": ["label names warning"]}`,
+		},
+		{
+			name: "series",
+			call: func(c *ServerContainer) *mcpsdk.CallToolResult {
+				return callToolForStructuredOutput(t, c, seriesToolDef, (*ServerContainer).SeriesHandler, map[string]any{"matches": []string{"up"}})
+			},
+			expectedText: `{"result":"{__name__=\"up\", job=\"prometheus\"}","warnings":null}`,
+			expectedJSON: `{"result": [{"__name__": "up", "job": "prometheus"}]}`,
+		},
+		{
+			name: "exemplar_query",
+			call: func(c *ServerContainer) *mcpsdk.CallToolResult {
+				return callToolForStructuredOutput(t, c, exemplarQueryToolDef, (*ServerContainer).ExemplarQueryHandler, map[string]any{"query": "http_requests_total"})
+			},
+			expectedText: `{"result":"{\"seriesLabels\":{\"__name__\":\"http_requests_total\"},\"exemplars\":[{\"labels\":{\"trace_id\":\"abc\"},\"value\":\"1\",\"timestamp\":1756143048}]}\n","warnings":null}`,
+			expectedJSON: `{"result": [{"seriesLabels": {"__name__": "http_requests_total"}, "exemplars": [{"labels": {"trace_id": "abc"}, "value": "1", "timestamp": 1756143048}]}]}`,
+		},
+	}
+
+	for _, tc := range testCases {
+		for _, enabled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/structured=%t", tc.name, enabled), func(t *testing.T) {
+				t.Parallel()
+
+				container := newTestContainer(mockAPI)
+				container.structuredOutputEnabled = enabled
+				result := tc.call(container)
+
+				require.False(t, result.IsError)
+				require.Equal(t, tc.expectedText, mcptest.GetResultText(result))
+				if !enabled {
+					require.Nil(t, result.StructuredContent)
+					return
+				}
+				require.JSONEq(t, tc.expectedJSON, structuredContentJSON(t, result))
+			})
+		}
+	}
 }

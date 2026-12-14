@@ -89,6 +89,23 @@ type queryAPIResponse struct {
 	Warnings promv1.Warnings `json:"warnings"`
 }
 
+// queryData is the structured content of the query and range_query tools:
+// the `data` object of the Prometheus HTTP API, i.e. the same JSON a client
+// gets from /api/v1/query or /api/v1/query_range, plus any warnings.
+type queryData struct {
+	ResultType model.ValueType `json:"resultType"` // "matrix" | "vector" | "scalar" | "string"
+	Result     model.Value     `json:"result"`
+	Warnings   promv1.Warnings `json:"warnings,omitempty"`
+}
+
+// listData is the structured content of tools whose API result is a list
+// (exemplars, series, label names and values): the list under "result",
+// plus any warnings.
+type listData struct {
+	Result   any             `json:"result"`
+	Warnings promv1.Warnings `json:"warnings,omitempty"`
+}
+
 // truncateStringByLines truncates a string to the specified number of lines.
 // Returns the truncated string and a boolean indicating if truncation occurred.
 func truncateStringByLines(s string, limit int) (string, bool) {
@@ -180,12 +197,12 @@ func (s *ServerContainer) QueryHandler(ctx context.Context, req *mcp.CallToolReq
 	}
 
 	truncationLimit := s.GetEffectiveTruncationLimit(input.TruncationLimit)
-	result, err := s.queryAPICall(ctx, input.Query, ts, truncationLimit)
+	result, data, err := s.queryAPICall(ctx, input.Query, ts, truncationLimit)
 	if err != nil {
 		return newToolErrorResult("failed making query api call: " + err.Error()), nil, nil
 	}
 
-	return newToolTextResult(result), nil, nil
+	return s.newToolResult(result, data), nil, nil
 }
 
 // RangeQueryHandler handles the range query tool.
@@ -223,11 +240,11 @@ func (s *ServerContainer) RangeQueryHandler(ctx context.Context, req *mcp.CallTo
 	}
 
 	truncationLimit := s.GetEffectiveTruncationLimit(input.TruncationLimit)
-	result, err := s.rangeQueryAPICall(ctx, input.Query, startTs, endTs, step, truncationLimit)
+	result, data, err := s.rangeQueryAPICall(ctx, input.Query, startTs, endTs, step, truncationLimit)
 	if err != nil {
 		return newToolErrorResult("failed making range query api call: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return s.newToolResult(result, data), nil, nil
 }
 
 // ExemplarQueryHandler handles the exemplar query tool.
@@ -247,11 +264,11 @@ func (s *ServerContainer) ExemplarQueryHandler(ctx context.Context, req *mcp.Cal
 	}
 
 	truncationLimit := s.GetEffectiveTruncationLimit(input.TruncationLimit)
-	result, err := s.exemplarQueryAPICall(ctx, input.Query, startTs, endTs, truncationLimit)
+	result, data, err := s.exemplarQueryAPICall(ctx, input.Query, startTs, endTs, truncationLimit)
 	if err != nil {
 		return newToolErrorResult("failed making exemplar api call: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return s.newToolResult(result, data), nil, nil
 }
 
 // SeriesHandler handles the series query tool.
@@ -266,11 +283,11 @@ func (s *ServerContainer) SeriesHandler(ctx context.Context, req *mcp.CallToolRe
 	}
 
 	truncationLimit := s.GetEffectiveTruncationLimit(input.TruncationLimit)
-	result, err := s.seriesAPICall(ctx, input.Matches, startTs, endTs, truncationLimit)
+	result, data, err := s.seriesAPICall(ctx, input.Matches, startTs, endTs, truncationLimit)
 	if err != nil {
 		return newToolErrorResult("failed making series api call: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return s.newToolResult(result, data), nil, nil
 }
 
 // LabelNamesHandler handles the label names query tool.
@@ -281,11 +298,11 @@ func (s *ServerContainer) LabelNamesHandler(ctx context.Context, req *mcp.CallTo
 	}
 
 	truncationLimit := s.GetEffectiveTruncationLimit(input.TruncationLimit)
-	result, err := s.labelNamesAPICall(ctx, input.Matches, startTs, endTs, truncationLimit)
+	result, data, err := s.labelNamesAPICall(ctx, input.Matches, startTs, endTs, truncationLimit)
 	if err != nil {
 		return newToolErrorResult("failed making label names api call: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return s.newToolResult(result, data), nil, nil
 }
 
 // LabelValuesHandler handles the label values query tool.
@@ -300,11 +317,11 @@ func (s *ServerContainer) LabelValuesHandler(ctx context.Context, req *mcp.CallT
 	}
 
 	truncationLimit := s.GetEffectiveTruncationLimit(input.TruncationLimit)
-	result, err := s.labelValuesAPICall(ctx, input.Label, input.Matches, startTs, endTs, truncationLimit)
+	result, data, err := s.labelValuesAPICall(ctx, input.Label, input.Matches, startTs, endTs, truncationLimit)
 	if err != nil {
 		return newToolErrorResult("failed making label values api call: " + err.Error()), nil, nil
 	}
-	return newToolTextResult(result), nil, nil
+	return s.newToolResult(result, data), nil, nil
 }
 
 // MetricMetadataHandler handles the metric metadata tool.
@@ -695,7 +712,31 @@ func (s *ServerContainer) formatTruncatedQueryAPIResponse(resultString string, w
 	})
 }
 
-func (s *ServerContainer) queryAPICall(ctx context.Context, query string, ts time.Time, truncationLimit int) (string, error) {
+// formatQueryResult returns the text content of a query or range query (the
+// value's String() form, line-truncated, in a queryAPIResponse) and its
+// structured content (the value itself as queryData, never line-truncated).
+func (s *ServerContainer) formatQueryResult(result model.Value, warnings promv1.Warnings, truncationLimit int) (string, any, error) {
+	text, err := s.formatTruncatedQueryAPIResponse(result.String(), warnings, truncationLimit)
+	if err != nil {
+		return "", nil, err
+	}
+	return text, queryData{ResultType: result.Type(), Result: result, Warnings: warnings}, nil
+}
+
+// formatListResult returns the text content of a list result (resultString,
+// line-truncated, in a queryAPIResponse) and its structured content (the list
+// itself as listData, never line-truncated).
+func (s *ServerContainer) formatListResult(resultString string, list any, warnings promv1.Warnings, truncationLimit int) (string, any, error) {
+	text, err := s.formatTruncatedQueryAPIResponse(resultString, warnings, truncationLimit)
+	if err != nil {
+		return "", nil, err
+	}
+	return text, listData{Result: list, Warnings: warnings}, nil
+}
+
+// queryAPICall runs an instant query. It returns the text content and the
+// structured content of the result (see formatQueryResult).
+func (s *ServerContainer) queryAPICall(ctx context.Context, query string, ts time.Time, truncationLimit int) (string, any, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -706,13 +747,15 @@ func (s *ServerContainer) queryAPICall(ctx context.Context, query string, ts tim
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("failed to execute instant query: %w", wrapErrorIfNotFound(err, path))
+		return "", nil, fmt.Errorf("failed to execute instant query: %w", wrapErrorIfNotFound(err, path))
 	}
 
-	return s.formatTruncatedQueryAPIResponse(result.String(), warnings, truncationLimit)
+	return s.formatQueryResult(result, warnings, truncationLimit)
 }
 
-func (s *ServerContainer) rangeQueryAPICall(ctx context.Context, query string, start, end time.Time, step time.Duration, truncationLimit int) (string, error) {
+// rangeQueryAPICall runs a range query. It returns the text content and the
+// structured content of the result (see formatQueryResult).
+func (s *ServerContainer) rangeQueryAPICall(ctx context.Context, query string, start, end time.Time, step time.Duration, truncationLimit int) (string, any, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -723,13 +766,13 @@ func (s *ServerContainer) rangeQueryAPICall(ctx context.Context, query string, s
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("failed to execute range query: %w", wrapErrorIfNotFound(err, path))
+		return "", nil, fmt.Errorf("failed to execute range query: %w", wrapErrorIfNotFound(err, path))
 	}
 
-	return s.formatTruncatedQueryAPIResponse(result.String(), warnings, truncationLimit)
+	return s.formatQueryResult(result, warnings, truncationLimit)
 }
 
-func (s *ServerContainer) exemplarQueryAPICall(ctx context.Context, query string, start, end time.Time, truncationLimit int) (string, error) {
+func (s *ServerContainer) exemplarQueryAPICall(ctx context.Context, query string, start, end time.Time, truncationLimit int) (string, any, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -740,22 +783,22 @@ func (s *ServerContainer) exemplarQueryAPICall(ctx context.Context, query string
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("failed to execute exemplar query: %w", wrapErrorIfNotFound(err, path))
+		return "", nil, fmt.Errorf("failed to execute exemplar query: %w", wrapErrorIfNotFound(err, path))
 	}
 
 	var resultSB strings.Builder
 	for _, r := range res {
 		b, err := json.Marshal(r)
 		if err != nil {
-			return "", fmt.Errorf("failed to marshal exemplar: %w", err)
+			return "", nil, fmt.Errorf("failed to marshal exemplar: %w", err)
 		}
 		resultSB.Write(b)
 		resultSB.WriteString("\n")
 	}
-	return s.formatTruncatedQueryAPIResponse(resultSB.String(), nil, truncationLimit)
+	return s.formatListResult(resultSB.String(), res, nil, truncationLimit)
 }
 
-func (s *ServerContainer) seriesAPICall(ctx context.Context, matches []string, start, end time.Time, truncationLimit int) (string, error) {
+func (s *ServerContainer) seriesAPICall(ctx context.Context, matches []string, start, end time.Time, truncationLimit int) (string, any, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -766,7 +809,7 @@ func (s *ServerContainer) seriesAPICall(ctx context.Context, matches []string, s
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("failed to get series: %w", wrapErrorIfNotFound(err, path))
+		return "", nil, fmt.Errorf("failed to get series: %w", wrapErrorIfNotFound(err, path))
 	}
 
 	lsets := make([]string, len(result))
@@ -774,10 +817,10 @@ func (s *ServerContainer) seriesAPICall(ctx context.Context, matches []string, s
 		lsets[i] = lset.String()
 	}
 
-	return s.formatTruncatedQueryAPIResponse(strings.Join(lsets, "\n"), warnings, truncationLimit)
+	return s.formatListResult(strings.Join(lsets, "\n"), result, warnings, truncationLimit)
 }
 
-func (s *ServerContainer) labelNamesAPICall(ctx context.Context, matches []string, start, end time.Time, truncationLimit int) (string, error) {
+func (s *ServerContainer) labelNamesAPICall(ctx context.Context, matches []string, start, end time.Time, truncationLimit int) (string, any, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -788,7 +831,7 @@ func (s *ServerContainer) labelNamesAPICall(ctx context.Context, matches []strin
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("failed to get label names: %w", wrapErrorIfNotFound(err, path))
+		return "", nil, fmt.Errorf("failed to get label names: %w", wrapErrorIfNotFound(err, path))
 	}
 
 	names := make([]string, len(result))
@@ -796,10 +839,10 @@ func (s *ServerContainer) labelNamesAPICall(ctx context.Context, matches []strin
 		names[i] = string(name)
 	}
 
-	return s.formatTruncatedQueryAPIResponse(strings.Join(names, "\n"), warnings, truncationLimit)
+	return s.formatListResult(strings.Join(names, "\n"), result, warnings, truncationLimit)
 }
 
-func (s *ServerContainer) labelValuesAPICall(ctx context.Context, label string, matches []string, start, end time.Time, truncationLimit int) (string, error) {
+func (s *ServerContainer) labelValuesAPICall(ctx context.Context, label string, matches []string, start, end time.Time, truncationLimit int) (string, any, error) {
 	client, _ := s.GetAPIClient(ctx)
 	ctx, cancel := context.WithTimeout(ctx, s.apiTimeout)
 	defer cancel()
@@ -810,7 +853,7 @@ func (s *ServerContainer) labelValuesAPICall(ctx context.Context, label string, 
 	metricAPICallDuration.With(prometheus.Labels{"target_path": path}).Observe(time.Since(startTs).Seconds())
 	if err != nil {
 		metricAPICallsFailed.With(prometheus.Labels{"target_path": path}).Inc()
-		return "", fmt.Errorf("failed to get label values: %w", wrapErrorIfNotFound(err, path))
+		return "", nil, fmt.Errorf("failed to get label values: %w", wrapErrorIfNotFound(err, path))
 	}
 
 	lvals := make([]string, len(result))
@@ -818,7 +861,7 @@ func (s *ServerContainer) labelValuesAPICall(ctx context.Context, label string, 
 		lvals[i] = string(lval)
 	}
 
-	return s.formatTruncatedQueryAPIResponse(strings.Join(lvals, "\n"), warnings, truncationLimit)
+	return s.formatListResult(strings.Join(lvals, "\n"), result, warnings, truncationLimit)
 }
 
 func (s *ServerContainer) metricMetadataAPICall(ctx context.Context, metric, limit string) (string, error) {

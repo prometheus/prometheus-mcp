@@ -22,6 +22,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -657,6 +658,60 @@ func (s *ServerContainer) GetToolLogger(req *mcp.CallToolRequest, input any) *sl
 func newToolTextResult(text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: text}},
+	}
+}
+
+// newToolResult creates a successful CallToolResult with text as its text
+// content. With structured output enabled it also carries data as structured
+// content, wrapped by structuredObject so that it marshals to a JSON object.
+// The text is passed through unchanged: callers produce it exactly as they
+// would without structured output.
+func (s *ServerContainer) newToolResult(text string, data any) *mcp.CallToolResult {
+	res := newToolTextResult(text)
+	if s.structuredOutputEnabled {
+		res.StructuredContent = structuredObject(data)
+	}
+	return res
+}
+
+// structuredObject returns data as is when it marshals to a JSON object, and
+// as {"result": data} otherwise (slices, strings, numbers, nil, and types
+// whose custom MarshalJSON produces a non-object, e.g. *model.Scalar). MCP
+// requires structuredContent to be a JSON object.
+func structuredObject(data any) any {
+	if marshalsToJSONObject(data) {
+		return data
+	}
+	return map[string]any{"result": data}
+}
+
+var jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+
+func marshalsToJSONObject(data any) bool {
+	v := reflect.ValueOf(data)
+	if !v.IsValid() {
+		return false
+	}
+	if v.Type().Implements(jsonMarshalerType) || reflect.PointerTo(v.Type()).Implements(jsonMarshalerType) {
+		// Custom encoding: only the encoded form can tell. Encoding
+		// errors are left for the SDK to report when it marshals the
+		// result.
+		b, err := json.Marshal(data)
+		return err == nil && len(b) > 0 && b[0] == '{'
+	}
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return false
+		}
+		v = v.Elem()
+	}
+	switch v.Kind() {
+	case reflect.Struct:
+		return true
+	case reflect.Map:
+		return !v.IsNil()
+	default:
+		return false
 	}
 }
 
