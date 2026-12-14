@@ -166,10 +166,13 @@ type ServerConfig struct {
 	EnabledTools          []string
 	DocsFS                fs.FS
 	ToonOutputEnabled     bool
-	ClientLoggingEnabled  bool
-	KeepAlive             time.Duration
-	Transport             Transport
-	SDKLogger             *slog.Logger
+	// StructuredOutputEnabled adds tool data as structuredContent to
+	// successful tool results, alongside the unchanged text content.
+	StructuredOutputEnabled bool
+	ClientLoggingEnabled    bool
+	KeepAlive               time.Duration
+	Transport               Transport
+	SDKLogger               *slog.Logger
 }
 
 // NewServer creates a new MCP server using the official Go SDK.
@@ -295,11 +298,12 @@ type ServerContainer struct {
 	defaultHTTPClient http.Client
 
 	// Configuration values the MCP server needs to use/cares about.
-	truncationLimit       int
-	toonOutputEnabled     bool
-	tsdbAdminToolsEnabled bool
-	apiTimeout            time.Duration
-	clientLoggingEnabled  bool
+	truncationLimit         int
+	toonOutputEnabled       bool
+	structuredOutputEnabled bool
+	tsdbAdminToolsEnabled   bool
+	apiTimeout              time.Duration
+	clientLoggingEnabled    bool
 
 	// Docs state management.
 	docsMu sync.RWMutex
@@ -324,16 +328,17 @@ func newServerContainer(cfg ServerConfig) (*ServerContainer, error) {
 	}
 
 	container := &ServerContainer{
-		logger:                cfg.Logger,
-		defaultAPIClient:      client,
-		prometheusURL:         cfg.PrometheusURL,
-		defaultRT:             rt,
-		defaultHTTPClient:     http.Client{Transport: rt},
-		truncationLimit:       cfg.TruncationLimit,
-		toonOutputEnabled:     cfg.ToonOutputEnabled,
-		tsdbAdminToolsEnabled: cfg.TSDBAdminToolsEnabled,
-		apiTimeout:            cfg.PrometheusTimeout,
-		clientLoggingEnabled:  cfg.ClientLoggingEnabled,
+		logger:                  cfg.Logger,
+		defaultAPIClient:        client,
+		prometheusURL:           cfg.PrometheusURL,
+		defaultRT:               rt,
+		defaultHTTPClient:       http.Client{Transport: rt},
+		truncationLimit:         cfg.TruncationLimit,
+		toonOutputEnabled:       cfg.ToonOutputEnabled,
+		structuredOutputEnabled: cfg.StructuredOutputEnabled,
+		tsdbAdminToolsEnabled:   cfg.TSDBAdminToolsEnabled,
+		apiTimeout:              cfg.PrometheusTimeout,
+		clientLoggingEnabled:    cfg.ClientLoggingEnabled,
 	}
 
 	// Initialize docs search if FS is provided.
