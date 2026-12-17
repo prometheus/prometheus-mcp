@@ -48,8 +48,9 @@ func getToolNames(toolset map[string]toolRegistration) []string {
 func TestGetToolset(t *testing.T) {
 	t.Run("all tools loads entire prometheus toolset", func(t *testing.T) {
 		cfg := toolsetConfig{
-			enabledTools: []string{"all"},
-			logger:       slog.Default(),
+			enabledTools:          []string{"all"},
+			tsdbAdminToolsEnabled: true,
+			logger:                slog.Default(),
 		}
 
 		toolset := getToolset(cfg)
@@ -58,6 +59,24 @@ func TestGetToolset(t *testing.T) {
 		// Verify the returned toolset exactly matches the prometheus toolset.
 		expectedNames := getToolNames(prometheusToolset)
 		require.ElementsMatch(t, expectedNames, names, "toolset should contain exactly the prometheus toolset")
+	})
+
+	t.Run("tsdb admin tools load only when enabled", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			cfg       toolsetConfig
+			wantAdmin bool
+		}{
+			"all":                {toolsetConfig{enabledTools: []string{"all"}}, false},
+			"named":              {toolsetConfig{enabledTools: PrometheusTsdbAdminTools}, false},
+			"prometheus backend": {toolsetConfig{enabledTools: []string{"all"}, prometheusBackend: "prometheus"}, false},
+			"named and enabled":  {toolsetConfig{enabledTools: PrometheusTsdbAdminTools, tsdbAdminToolsEnabled: true}, true},
+		} {
+			toolset := getToolset(tc.cfg)
+			for _, adminTool := range PrometheusTsdbAdminTools {
+				_, ok := toolset[adminTool]
+				require.Equalf(t, tc.wantAdmin, ok, "variant %s: %s", name, adminTool)
+			}
+		}
 	})
 
 	t.Run("core tools loads only core subset", func(t *testing.T) {
@@ -125,9 +144,10 @@ func TestGetToolset(t *testing.T) {
 
 	t.Run("thanos backend overrides toolset with thanos-specific tools", func(t *testing.T) {
 		cfg := toolsetConfig{
-			enabledTools:      []string{"all"}, // This would normally load prometheus
-			prometheusBackend: "thanos",
-			logger:            slog.Default(),
+			enabledTools:          []string{"all"}, // This would normally load prometheus
+			prometheusBackend:     "thanos",
+			tsdbAdminToolsEnabled: true, // Thanos prunes the admin tools regardless
+			logger:                slog.Default(),
 		}
 
 		toolset := getToolset(cfg)
@@ -152,9 +172,10 @@ func TestGetToolset(t *testing.T) {
 
 	t.Run("prometheus backend explicitly loads full prometheus toolset", func(t *testing.T) {
 		cfg := toolsetConfig{
-			enabledTools:      []string{"core"}, // Would normally just load core
-			prometheusBackend: "prometheus",
-			logger:            slog.Default(),
+			enabledTools:          []string{"core"}, // Would normally just load core
+			prometheusBackend:     "prometheus",
+			tsdbAdminToolsEnabled: true,
+			logger:                slog.Default(),
 		}
 
 		toolset := getToolset(cfg)
@@ -253,9 +274,10 @@ func TestGetToolset(t *testing.T) {
 
 	t.Run("mixed case backend prometheus", func(t *testing.T) {
 		cfg := toolsetConfig{
-			enabledTools:      []string{"core"},
-			prometheusBackend: "Prometheus", // Mixed case
-			logger:            slog.Default(),
+			enabledTools:          []string{"core"},
+			prometheusBackend:     "Prometheus", // Mixed case
+			tsdbAdminToolsEnabled: true,
+			logger:                slog.Default(),
 		}
 
 		toolset := getToolset(cfg)
