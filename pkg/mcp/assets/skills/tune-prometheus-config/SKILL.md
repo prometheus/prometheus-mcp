@@ -13,6 +13,7 @@ Assess whether Prometheus is configured sensibly for its actual load: scrape con
 
 - config returns the full scrape and evaluation configuration; flags the complete command line; runtime_info retention and Go runtime settings; build_info the version.
 - tsdb_stats quantifies the load: series counts, cardinality, and which metrics and labels dominate memory.
+- tsdb_blocks lists the persisted blocks with their time ranges, series and sample counts, and compaction level; the oldest block's minTime shows how far back stored data actually reaches.
 - query and range_query against Prometheus's own metrics (prometheus_*, process_*, go_*) show how it is coping with that load.
 - Prometheus's storage metrics show how the TSDB is keeping up: prometheus_tsdb_compaction_duration_seconds and prometheus_tsdb_wal_fsync_duration_seconds reflect disk pressure, and nonzero prometheus_tsdb_compactions_failed_total or prometheus_tsdb_wal_corruptions_total need attention before any tuning.
 

@@ -1736,6 +1736,98 @@ func TestAlertmanagersHandler(t *testing.T) {
 	}
 }
 
+func TestTsdbBlocksHandler(t *testing.T) {
+	t.Parallel()
+	testCases := []struct {
+		name               string
+		args               map[string]any
+		mockTSDBBlocksFunc func(ctx context.Context) (promv1.TSDBBlocksResult, error)
+		validateResult     func(t *testing.T, result string, isError bool, err error)
+	}{
+		{
+			name: "success",
+			args: map[string]any{},
+			mockTSDBBlocksFunc: func(ctx context.Context) (promv1.TSDBBlocksResult, error) {
+				return promv1.TSDBBlocksResult{
+					Blocks: []promv1.TSDBBlockMeta{
+						{
+							ULID:    "01JZ8JKZY6XSK3PTDP9ZKRWT60",
+							MinTime: 1750860620060,
+							MaxTime: 1750867200000,
+							Stats: promv1.TSDBBlockStats{
+								NumSamples: 13701,
+								NumSeries:  716,
+								NumChunks:  1432,
+							},
+							Compaction: promv1.TSDBBlockMetaCompaction{
+								Level:   2,
+								Sources: []string{"01JZ8JKZY6XSK3PTDP9ZKRWT59", "01JZ8JKZY6XSK3PTDP9ZKRWT58"},
+							},
+							Version: 1,
+						},
+					},
+				}, nil
+			},
+			validateResult: func(t *testing.T, result string, isError bool, err error) {
+				require.NoError(t, err)
+				require.False(t, isError)
+				require.Contains(t, result, "01JZ8JKZY6XSK3PTDP9ZKRWT60")
+				require.Contains(t, result, "1750860620060")
+				require.Contains(t, result, "1750867200000")
+				require.Contains(t, result, "13701")
+				require.Contains(t, result, "716")
+				require.Contains(t, result, "1432")
+				require.Contains(t, result, "01JZ8JKZY6XSK3PTDP9ZKRWT58")
+			},
+		},
+		{
+			name: "API error",
+			args: map[string]any{},
+			mockTSDBBlocksFunc: func(ctx context.Context) (promv1.TSDBBlocksResult, error) {
+				return promv1.TSDBBlocksResult{}, errors.New("prometheus exploded")
+			},
+			validateResult: func(t *testing.T, result string, isError bool, err error) {
+				require.NoError(t, err)
+				require.True(t, isError)
+				require.Contains(t, result, "prometheus exploded")
+			},
+		},
+		{
+			name: "404 endpoint not supported",
+			args: map[string]any{},
+			mockTSDBBlocksFunc: func(ctx context.Context) (promv1.TSDBBlocksResult, error) {
+				return promv1.TSDBBlocksResult{}, &promv1.Error{
+					Type: promv1.ErrClient,
+					Msg:  "client error: 404",
+				}
+			},
+			validateResult: func(t *testing.T, result string, isError bool, err error) {
+				require.NoError(t, err)
+				require.True(t, isError)
+				require.Contains(t, result, "may not be supported by your version of Prometheus")
+				require.Contains(t, result, "/api/v1/status/tsdb/blocks")
+				require.Contains(t, result, "build_info")
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockAPI := &MockPrometheusAPI{TSDBBlocksFunc: tc.mockTSDBBlocksFunc}
+			container := newTestContainer(mockAPI)
+
+			ts := mcptest.NewTestServer(t)
+			mcptest.AddTool(ts, tsdbBlocksToolDef, container.TsdbBlocksHandler)
+
+			result, err := ts.CallTool(ts.Context(), "tsdb_blocks", tc.args)
+
+			resultText := mcptest.GetResultText(result)
+			isError := result != nil && result.IsError
+			tc.validateResult(t, resultText, isError, err)
+		})
+	}
+}
+
 func TestTsdbStatsHandler(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {

@@ -183,6 +183,17 @@ var (
 		},
 	}
 
+	tsdbBlocksToolDef = &mcp.Tool{
+		Name:        "tsdb_blocks",
+		Description: "List the TSDB blocks currently loaded by Prometheus with their time range, series, sample and chunk counts, and compaction level; use to see how far back stored data reaches and how compaction is progressing",
+		InputSchema: emptyInputSchema,
+		Annotations: &mcp.ToolAnnotations{
+			Title:         "TSDB Blocks",
+			ReadOnlyHint:  true,
+			OpenWorldHint: ptr(true),
+		},
+	}
+
 	buildInfoToolDef = &mcp.Tool{
 		Name:        "build_info",
 		Description: "Get Prometheus build information",
