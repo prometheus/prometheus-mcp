@@ -1,0 +1,21 @@
+alerts[2]:
+  - Annotations:
+      summary: "localhost:9100 is down"
+    Labels:
+      alertname: InstanceDown
+      instance: "localhost:9100"
+      job: node
+      severity: page
+    State: firing
+    Value: "0e+00"
+    activeAt: "2023-11-14T22:13:20+02:00"
+  - Annotations:
+      description: p99 latency is above 500ms
+      summary: High request latency
+    Labels:
+      alertname: HighRequestLatency
+      job: prometheus
+      severity: warning
+    State: pending
+    Value: "7.25e-01"
+    activeAt: "2023-11-14T22:18:05+02:00"
