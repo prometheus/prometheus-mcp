@@ -22,6 +22,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -166,10 +167,13 @@ type ServerConfig struct {
 	EnabledTools          []string
 	DocsFS                fs.FS
 	ToonOutputEnabled     bool
-	ClientLoggingEnabled  bool
-	KeepAlive             time.Duration
-	Transport             Transport
-	SDKLogger             *slog.Logger
+	// StructuredOutputEnabled adds tool data as structuredContent to
+	// successful tool results, alongside the unchanged text content.
+	StructuredOutputEnabled bool
+	ClientLoggingEnabled    bool
+	KeepAlive               time.Duration
+	Transport               Transport
+	SDKLogger               *slog.Logger
 }
 
 // NewServer creates a new MCP server using the official Go SDK.
@@ -295,11 +299,12 @@ type ServerContainer struct {
 	defaultHTTPClient http.Client
 
 	// Configuration values the MCP server needs to use/cares about.
-	truncationLimit       int
-	toonOutputEnabled     bool
-	tsdbAdminToolsEnabled bool
-	apiTimeout            time.Duration
-	clientLoggingEnabled  bool
+	truncationLimit         int
+	toonOutputEnabled       bool
+	structuredOutputEnabled bool
+	tsdbAdminToolsEnabled   bool
+	apiTimeout              time.Duration
+	clientLoggingEnabled    bool
 
 	// Docs state management.
 	docsMu sync.RWMutex
@@ -324,16 +329,17 @@ func newServerContainer(cfg ServerConfig) (*ServerContainer, error) {
 	}
 
 	container := &ServerContainer{
-		logger:                cfg.Logger,
-		defaultAPIClient:      client,
-		prometheusURL:         cfg.PrometheusURL,
-		defaultRT:             rt,
-		defaultHTTPClient:     http.Client{Transport: rt},
-		truncationLimit:       cfg.TruncationLimit,
-		toonOutputEnabled:     cfg.ToonOutputEnabled,
-		tsdbAdminToolsEnabled: cfg.TSDBAdminToolsEnabled,
-		apiTimeout:            cfg.PrometheusTimeout,
-		clientLoggingEnabled:  cfg.ClientLoggingEnabled,
+		logger:                  cfg.Logger,
+		defaultAPIClient:        client,
+		prometheusURL:           cfg.PrometheusURL,
+		defaultRT:               rt,
+		defaultHTTPClient:       http.Client{Transport: rt},
+		truncationLimit:         cfg.TruncationLimit,
+		toonOutputEnabled:       cfg.ToonOutputEnabled,
+		structuredOutputEnabled: cfg.StructuredOutputEnabled,
+		tsdbAdminToolsEnabled:   cfg.TSDBAdminToolsEnabled,
+		apiTimeout:              cfg.PrometheusTimeout,
+		clientLoggingEnabled:    cfg.ClientLoggingEnabled,
 	}
 
 	// Initialize docs search if FS is provided.
@@ -652,6 +658,70 @@ func (s *ServerContainer) GetToolLogger(req *mcp.CallToolRequest, input any) *sl
 func newToolTextResult(text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.TextContent{Text: text}},
+	}
+}
+
+// newToolResult creates a successful CallToolResult with text as its text
+// content. With structured output enabled it also carries data as structured
+// content, wrapped by structuredObject so that it marshals to a JSON object.
+// The text is passed through unchanged: callers produce it exactly as they
+// would without structured output.
+func (s *ServerContainer) newToolResult(text string, data any) *mcp.CallToolResult {
+	res := newToolTextResult(text)
+	if s.structuredOutputEnabled {
+		res.StructuredContent = structuredObject(data)
+	}
+	return res
+}
+
+// newToolDataResult returns data as the text content (JSON or TOON, as
+// configured) and, with structured output enabled, as structured content.
+func (s *ServerContainer) newToolDataResult(data any) (*mcp.CallToolResult, error) {
+	text, err := s.FormatOutput(data)
+	if err != nil {
+		return nil, err
+	}
+	return s.newToolResult(text, data), nil
+}
+
+// structuredObject returns data as is when it marshals to a JSON object, and
+// as {"result": data} otherwise (slices, strings, numbers, nil, and types
+// whose custom MarshalJSON produces a non-object, e.g. *model.Scalar). MCP
+// requires structuredContent to be a JSON object.
+func structuredObject(data any) any {
+	if marshalsToJSONObject(data) {
+		return data
+	}
+	return map[string]any{"result": data}
+}
+
+var jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
+
+func marshalsToJSONObject(data any) bool {
+	v := reflect.ValueOf(data)
+	if !v.IsValid() {
+		return false
+	}
+	if v.Type().Implements(jsonMarshalerType) || reflect.PointerTo(v.Type()).Implements(jsonMarshalerType) {
+		// Custom encoding: only the encoded form can tell. Encoding
+		// errors are left for the SDK to report when it marshals the
+		// result.
+		b, err := json.Marshal(data)
+		return err == nil && len(b) > 0 && b[0] == '{'
+	}
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return false
+		}
+		v = v.Elem()
+	}
+	switch v.Kind() {
+	case reflect.Struct:
+		return true
+	case reflect.Map:
+		return !v.IsNil()
+	default:
+		return false
 	}
 }
 

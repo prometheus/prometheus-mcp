@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* [FEATURE] mcp: add `--mcp.enable-structured-output` (default off) to return tool data as MCP `structuredContent` alongside the unchanged text content; `query` and `range_query` return the API's `data` object (`resultType`, `result`, `warnings`) instead of only the text rendering. Structured content is capped by the API `limit` but never line-truncated.
 * [FEATURE] mcp: `list_rules` accepts optional `type`, `state`, `health`, `rule_name`, `rule_group` and `matches` filters, and `list_targets` accepts optional `state`, `health` and `scrape_pool` filters, so clients can fetch just the rules or targets they care about instead of the full listing. #219
 
 ## 0.19.0-rc.0 / 2026-11-01
