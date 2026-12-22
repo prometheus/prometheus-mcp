@@ -25,27 +25,45 @@ func TestRenderInstructions(t *testing.T) {
 		enabledTools: []string{"all"},
 		logger:       slog.Default(),
 	})
+	adminToolset := getToolset(toolsetConfig{
+		enabledTools:          []string{"all"},
+		tsdbAdminToolsEnabled: true,
+		logger:                slog.Default(),
+	})
 	thanosBackendToolset := getToolset(toolsetConfig{
-		enabledTools:      []string{"all"},
-		prometheusBackend: "thanos",
-		logger:            slog.Default(),
+		enabledTools:          []string{"all"},
+		prometheusBackend:     "thanos",
+		tsdbAdminToolsEnabled: true,
+		logger:                slog.Default(),
 	})
 
 	t.Run("tsdb admin tools disabled by default", func(t *testing.T) {
 		instrx, err := renderInstructions(ServerConfig{}, fullToolset)
 		require.NoError(t, err)
 
-		require.Contains(t, instrx, "are disabled on this server")
+		require.NotContains(t, instrx, "delete_series")
 		require.NotContains(t, instrx, "--web.enable-admin-api")
 	})
 
 	t.Run("tsdb admin tools enabled", func(t *testing.T) {
-		cfg := ServerConfig{TSDBAdminToolsEnabled: true}
-		instrx, err := renderInstructions(cfg, fullToolset)
+		instrx, err := renderInstructions(ServerConfig{}, adminToolset)
 		require.NoError(t, err)
 
 		require.Contains(t, instrx, "--web.enable-admin-api")
-		require.NotContains(t, instrx, "are disabled on this server")
+	})
+
+	t.Run("any single tsdb admin tool renders the admin API note", func(t *testing.T) {
+		for _, name := range PrometheusTsdbAdminTools {
+			toolset := getToolset(toolsetConfig{
+				enabledTools:          []string{name},
+				tsdbAdminToolsEnabled: true,
+				logger:                slog.Default(),
+			})
+			instrx, err := renderInstructions(ServerConfig{}, toolset)
+			require.NoError(t, err, "tool %s", name)
+
+			require.Contains(t, instrx, "--web.enable-admin-api", "tool %s", name)
+		}
 	})
 
 	t.Run("thanos backend prunes unsupported tool guidance", func(t *testing.T) {
@@ -57,7 +75,7 @@ func TestRenderInstructions(t *testing.T) {
 		// guidance should render regardless of the enablement flag.
 		require.NotContains(t, instrx, "delete_series")
 		require.NotContains(t, instrx, "clean_tombstones")
-		require.NotContains(t, instrx, "--dangerous.enable-tsdb-admin-tools")
+		require.NotContains(t, instrx, "--web.enable-admin-api")
 
 		// A configured backend replaces the generic compatibility note.
 		require.Contains(t, instrx, `configured for the "thanos" backend`)
@@ -89,7 +107,7 @@ func TestRenderInstructions(t *testing.T) {
 			toolset map[string]toolRegistration
 		}{
 			"default":       {ServerConfig{}, fullToolset},
-			"admin enabled": {ServerConfig{TSDBAdminToolsEnabled: true}, fullToolset},
+			"admin enabled": {ServerConfig{}, adminToolset},
 			"thanos":        {ServerConfig{PrometheusBackend: "thanos"}, thanosBackendToolset},
 			"empty toolset": {ServerConfig{}, map[string]toolRegistration{}},
 		} {
