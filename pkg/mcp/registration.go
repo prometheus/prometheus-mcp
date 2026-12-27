@@ -147,6 +147,12 @@ func initPrometheusToolset() {
 				mcp.AddTool(s, tsdbStatsToolDef, c.TsdbStatsHandler)
 			},
 		},
+		"tsdb_blocks": {
+			tool: tsdbBlocksToolDef,
+			register: func(s *mcp.Server, c *ServerContainer) {
+				mcp.AddTool(s, tsdbBlocksToolDef, c.TsdbBlocksHandler)
+			},
+		},
 		"build_info": {
 			tool: buildInfoToolDef,
 			register: func(s *mcp.Server, c *ServerContainer) {
@@ -269,6 +275,7 @@ var thanosRemovedTools = slices.Concat(
 		"alertmanagers",
 		"config",
 		"targets_metadata",
+		"tsdb_blocks",
 		"wal_replay_status",
 		"reload",
 		"quit",

@@ -100,6 +100,7 @@ Please see [Flags](#command-line-flags) for more information on the available fl
 | `runtime_info` | Get Prometheus runtime information |
 | `series` | Finds series by label matchers |
 | `targets_metadata` | Returns metadata about metrics currently scraped by the target |
+| `tsdb_blocks` | List the loaded TSDB blocks with their time ranges, series/sample/chunk counts, and compaction level (Prometheus v3.6+) |
 | `tsdb_stats` | Get usage and cardinality statistics from the TSDB |
 | `wal_replay_status` | Get current WAL replay status |
 
@@ -192,6 +193,7 @@ Qualifications and support criteria are still under consideration, please open a
 | [`thanos`](https://thanos.io/) | `reload` | remove | Thanos does not implement the endpoint and the tool returns a `404`. |
 | [`thanos`](https://thanos.io/) | `snapshot` | remove | Prometheus TSDB admin endpoint |
 | [`thanos`](https://thanos.io/) | `targets_metadata` | remove | Thanos does not implement the endpoint and the tool returns a `404` ([thanos-io/thanos#7119](https://github.com/thanos-io/thanos/issues/7119)). |
+| [`thanos`](https://thanos.io/) | `tsdb_blocks` | remove | Thanos does not implement the endpoint and the tool returns a `404`. |
 | [`thanos`](https://thanos.io/) | `wal_replay_status` | remove | Thanos does not implement the endpoint and the tool returns a `404`. |
 
 ### Resources

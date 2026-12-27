@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* [FEATURE] mcp: add the `tsdb_blocks` tool, which lists the TSDB blocks Prometheus has loaded (`/api/v1/status/tsdb/blocks`, Prometheus v3.6+) with their time ranges, series, sample and chunk counts, and compaction level. It is not available with the `thanos` backend. #234
 * [FEATURE] mcp: `list_rules` accepts optional `type`, `state`, `health`, `rule_name`, `rule_group` and `matches` filters, and `list_targets` accepts optional `state`, `health` and `scrape_pool` filters, so clients can fetch just the rules or targets they care about instead of the full listing. #219
 
 ## 0.19.0-rc.0 / 2026-11-01
