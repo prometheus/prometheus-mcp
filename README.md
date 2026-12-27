@@ -60,6 +60,20 @@ As noted on TOON's documentation, it excels at uniform arrays of objects; non-un
 Real world token usage will depend on usage patterns, please review common workflows to determine if TOON output may be beneficial.
 Please see [Flags](#command-line-flags) for more information on the available flags and their corresponding environment variables.
 
+##### Structured Output
+
+With `--mcp.enable-structured-output`, every tool that returns data also returns it as MCP [structured content](https://modelcontextprotocol.io/specification/2025-06-18/server/tools#structured-content) (`structuredContent`), alongside the unchanged text content.
+This is for clients that chart, script, or otherwise post-process results instead of only showing them to the model:
+
+- `query` and `range_query` return the API's own `data` object, the same JSON as `/api/v1/query` and `/api/v1/query_range`: `{"resultType": "matrix", "result": [{"metric": {...}, "values": [[<ts>, "<value>"], ...]}], "warnings": [...]}`. Sample values stay strings, so `NaN` and `±Inf` survive, and native histograms come under `histograms`. The text content keeps its compact rendering for the LLM.
+- Other data tools return the value they encode as text. Structured content is always a JSON object, so a list, string or number is wrapped as `{"result": ...}` (e.g. `label_values` returns `{"result": ["a", "b"], "warnings": [...]}`).
+- Error results and the documentation and runbook tools carry no structured content. No output schemas are declared.
+
+Structured content is always JSON, independent of [TOON encoding](#toon-encoding), which changes the text content only.
+It is disabled by default because some clients pass both the text and the structured content to the model, which would double the tokens for every result.
+Truncation applies differently: the API `limit` parameter (see below) caps the structured content too, but line truncation and its warning apply to the text content only.
+Tools whose backend ignores `limit` return their full result as structured content.
+
 ##### API Response Truncation
 
 This feature allows you to set a maximum limit on the number of lines or entries returned from the Prometheus API for, which can help in reducing the amount of data sent to the LLM.
@@ -69,6 +83,7 @@ Note that LLMs capable of handling tool request arguments can override this glob
 The limit in effect is also sent to the backend as the API `limit` parameter for the `query`, `range_query`, `series`, `label_names`, and `label_values` tools, so the backend can drop the surplus before the server reads it.
 For queries the backend counts series while truncation counts lines, so for a range query the backend still sends every sample of the series it keeps before line truncation trims the response.
 Backends that ignore `limit`, such as Thanos on `query` and `range_query`, return the full response and it is truncated after being read.
+With [structured output](#structured-output) enabled, the structured content is capped by the API `limit` alone and never truncated by lines.
 Please see [Flags](#command-line-flags) for more information on the available flags and their corresponding environment variables.
 
 #### Full Tool List
@@ -497,6 +512,16 @@ Flags:
                                  Enable Token-Oriented Object Notation
                                  (TOON) output for tools instead of JSON
                                  ($PROMETHEUS_MCP_MCP_ENABLE_TOON_OUTPUT)
+      --[no-]mcp.enable-structured-output  
+                                 Return tool data as MCP structured content
+                                 (structuredContent) in addition to the text
+                                 content. Off by default because some clients
+                                 pass both to the model. Structured content
+                                 is always JSON, independent of TOON output,
+                                 and is never line-truncated: it is limited
+                                 only by the series/entry limit sent to the
+                                 backend (see --prometheus.truncation-limit).
+                                 ($PROMETHEUS_MCP_MCP_ENABLE_STRUCTURED_OUTPUT)
       --[no-]mcp.enable-client-logging  
                                  Enable sending log messages to connected
                                  MCP clients as protocol notifications.
@@ -525,9 +550,12 @@ Flags:
                                  The limit is also sent to the backend as the
                                  API 'limit' parameter; backends that ignore
                                  it are truncated after the response is read.
-                                 LLMs can override truncation limits if
-                                 needed on a per-tool-call basis via tool
-                                 request arguments on supported tools.
+                                 LLMs can override truncation limits if needed
+                                 on a per-tool-call basis via tool request
+                                 arguments on supported tools. Line truncation
+                                 applies to the text content only: structured
+                                 content (--mcp.enable-structured-output)
+                                 is capped by the API 'limit' alone.
                                  To disable truncation limits, set to 0.
                                  ($PROMETHEUS_MCP_PROMETHEUS_TRUNCATION_LIMIT)
       --http.config=HTTP.CONFIG  Path to config file to set Prometheus HTTP

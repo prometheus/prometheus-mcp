@@ -72,6 +72,14 @@ var (
 		"Enable Token-Oriented Object Notation (TOON) output for tools instead of JSON",
 	).Default("false").Bool()
 
+	flagMcpStructuredOutputEnabled = kingpin.Flag(
+		"mcp.enable-structured-output",
+		"Return tool data as MCP structured content (structuredContent) in addition to the text content."+
+			" Off by default because some clients pass both to the model."+
+			" Structured content is always JSON, independent of TOON output, and is never line-truncated:"+
+			" it is limited only by the series/entry limit sent to the backend (see --prometheus.truncation-limit).",
+	).Default("false").Bool()
+
 	flagMcpClientLogging = kingpin.Flag(
 		"mcp.enable-client-logging",
 		"Enable sending log messages to connected MCP clients as protocol notifications."+
@@ -106,6 +114,7 @@ var (
 		"If enabled, this controls the maximum query response size in number of lines/entries provided to the LLM from the API response."+
 			" The limit is also sent to the backend as the API 'limit' parameter; backends that ignore it are truncated after the response is read."+
 			" LLMs can override truncation limits if needed on a per-tool-call basis via tool request arguments on supported tools."+
+			" Line truncation applies to the text content only: structured content (--mcp.enable-structured-output) is capped by the API 'limit' alone."+
 			" To disable truncation limits, set to 0.",
 	).Default("0").Int()
 
@@ -248,20 +257,21 @@ func main() {
 	}
 
 	mcpServer, mcpContainer, err := mcp.NewServer(ctx, mcp.ServerConfig{
-		Logger:                logger,
-		SDKLogger:             sdkLogger,
-		PrometheusURL:         *flagPrometheusURL,
-		PrometheusBackend:     *flagPrometheusBackend,
-		PrometheusTimeout:     *flagPrometheusTimeout,
-		TruncationLimit:       *flagPrometheusTruncationLimit,
-		RoundTripper:          rt,
-		TSDBAdminToolsEnabled: *flagEnableTsdbAdminTools,
-		EnabledTools:          *flagMcpTools,
-		DocsFS:                docsFs,
-		ToonOutputEnabled:     *flagMcpToonOutputEnabled,
-		ClientLoggingEnabled:  *flagMcpClientLogging,
-		KeepAlive:             *flagMcpKeepaliveInterval,
-		Transport:             transport,
+		Logger:                  logger,
+		SDKLogger:               sdkLogger,
+		PrometheusURL:           *flagPrometheusURL,
+		PrometheusBackend:       *flagPrometheusBackend,
+		PrometheusTimeout:       *flagPrometheusTimeout,
+		TruncationLimit:         *flagPrometheusTruncationLimit,
+		RoundTripper:            rt,
+		TSDBAdminToolsEnabled:   *flagEnableTsdbAdminTools,
+		EnabledTools:            *flagMcpTools,
+		DocsFS:                  docsFs,
+		ToonOutputEnabled:       *flagMcpToonOutputEnabled,
+		StructuredOutputEnabled: *flagMcpStructuredOutputEnabled,
+		ClientLoggingEnabled:    *flagMcpClientLogging,
+		KeepAlive:               *flagMcpKeepaliveInterval,
+		Transport:               transport,
 	})
 	if err != nil {
 		logger.Error("Failed to create MCP server", "err", err)
