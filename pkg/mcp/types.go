@@ -166,6 +166,21 @@ func (tmi TargetsMetadataInput) LogValue() slog.Value {
 	)
 }
 
+// TsdbStatsInput is the input for the TSDB stats tool. Limit is a pointer so
+// that an explicit 0 can be told apart from an unset limit and rejected.
+type TsdbStatsInput struct {
+	Limit *int `json:"limit,omitempty" jsonschema:"maximum number of entries to return in each statistics list (e.g. seriesCountByMetricName); the backend default of 10 is used if unset, and Prometheus allows at most 10000"`
+}
+
+// LogValue implements slog.LogValuer.
+func (tsi TsdbStatsInput) LogValue() slog.Value {
+	var attrs []slog.Attr
+	if tsi.Limit != nil {
+		attrs = append(attrs, slog.Int("limit", *tsi.Limit))
+	}
+	return slog.GroupValue(attrs...)
+}
+
 // ListRulesInput is the input for the list rules tool. All fields are
 // optional filters; a rule must satisfy every filter that is set.
 type ListRulesInput struct {
