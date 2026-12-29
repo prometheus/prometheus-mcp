@@ -310,9 +310,10 @@ func registerTools(server *mcp.Server, container *ServerContainer, toolset []too
 }
 
 type toolsetConfig struct {
-	enabledTools      []string
-	prometheusBackend string
-	logger            *slog.Logger
+	enabledTools          []string
+	prometheusBackend     string
+	tsdbAdminToolsEnabled bool
+	logger                *slog.Logger
 }
 
 func getToolset(cfg toolsetConfig) map[string]toolRegistration {
@@ -373,6 +374,21 @@ func getToolset(cfg toolsetConfig) map[string]toolRegistration {
 	default:
 		logger.Warn("Prometheus backend does not have custom tool support, keeping existing toolset",
 			"backend", backend, "toolset", cfg.enabledTools)
+	}
+
+	// The admin tools register only with the flag, even when named in
+	// --mcp.tools. This runs after the backend switch, which replaces
+	// the toolset wholesale.
+	if !cfg.tsdbAdminToolsEnabled {
+		for _, name := range PrometheusTsdbAdminTools {
+			if _, ok := toolset[name]; !ok {
+				continue
+			}
+			delete(toolset, name)
+			if slices.Contains(cfg.enabledTools, name) {
+				logger.Warn("TSDB admin tool not registered without --dangerous.enable-tsdb-admin-tools", "tool_name", name)
+			}
+		}
 	}
 
 	return toolset

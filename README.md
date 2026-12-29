@@ -66,6 +66,9 @@ This feature allows you to set a maximum limit on the number of lines or entries
 Setting the limit to `0` disables truncation.
 Truncation is disabled by default.
 Note that LLMs capable of handling tool request arguments can override this global truncation limit on a per-tool-call basis for supported tools.
+The limit in effect is also sent to the backend as the API `limit` parameter for the `query`, `range_query`, `series`, `label_names`, and `label_values` tools, so the backend can drop the surplus before the server reads it.
+For queries the backend counts series while truncation counts lines, so for a range query the backend still sends every sample of the series it keeps before line truncation trims the response.
+Backends that ignore `limit`, such as Thanos on `query` and `range_query`, return the full response and it is truncated after being read.
 Please see [Flags](#command-line-flags) for more information on the available flags and their corresponding environment variables.
 
 #### Full Tool List
@@ -105,7 +108,9 @@ __NOTE:__
 > allow for potentially destructive operations like deleting data, they are not
 > enabled by default. In order to enable the TSDB Admin API endpoints, the MCP
 > server must be started with the flag `--dangerous.enable-tsdb-admin-tools` to
-> acknowledge the associated risk these endpoints carry.
+> acknowledge the associated risk these endpoints carry. Without the flag, the
+> tools below are not registered and do not appear in the server's tool list,
+> even when named in `--mcp.tools`.
 
 | Tool Name | Description |
 | --- | --- |
@@ -116,7 +121,7 @@ __NOTE:__
 #### Tool Sets
 
 The server exposes many tools to interact with Prometheus. There are tools to interact with Prometheus via the API, as well as additional tools to do things like read documentation, etc.
-By default, they are all registered and available for use (TSDB Admin API tools need an extra flag).
+By default, they are all registered and available for use, except the TSDB Admin API tools, which register only with `--dangerous.enable-tsdb-admin-tools`.
 
 To be considerate to LLMs with smaller context windows, it's possible to pass in a whitelist of specific tools to register with the server.
 The following 'core' tools are always loaded: `[docs_list, docs_read, docs_search, runbooks_list, runbooks_read, query, range_query, metric_metadata, label_names, label_values, series]`.
@@ -519,6 +524,9 @@ Flags:
                                  If enabled, this controls the maximum query
                                  response size in number of lines/entries
                                  provided to the LLM from the API response.
+                                 The limit is also sent to the backend as the
+                                 API 'limit' parameter; backends that ignore
+                                 it are truncated after the response is read.
                                  LLMs can override truncation limits if
                                  needed on a per-tool-call basis via tool
                                  request arguments on supported tools.
