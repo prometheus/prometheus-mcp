@@ -1,7 +1,7 @@
 headStats:
   chunkCount: 0
-  maxTime: -9223372036854776000
-  minTime: 9223372036854776000
+  maxTime: "-9223372036854775808"
+  minTime: "9223372036854775807"
   numLabelPairs: 0
   numSeries: 0
 labelValueCountByLabelName[1]{name,value}:

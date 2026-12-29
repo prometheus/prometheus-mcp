@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -417,16 +418,46 @@ func (s *ServerContainer) FormatOutput(data any) (string, error) {
 	// rather than the Go value. This keeps JSON tags, omitempty and
 	// MarshalJSON identical to JSON mode. It also avoids using
 	// client_golang's named string types, which toon-go rejects.
+	dec := json.NewDecoder(bytes.NewReader(jsonEncoded))
+	dec.UseNumber()
 	var generic any
-	if err := json.Unmarshal(jsonEncoded, &generic); err != nil {
+	if err := dec.Decode(&generic); err != nil {
 		return "", fmt.Errorf("failed to JSON unmarshal data: %w", err)
 	}
 
-	toonEncoded, err := toon.MarshalString(generic)
+	toonEncoded, err := toon.MarshalString(convertJSONNumbers(generic))
 	if err != nil {
 		return "", fmt.Errorf("failed to TOON encode data: %w", err)
 	}
 	return toonEncoded, nil
+}
+
+// convertJSONNumbers replaces each json.Number in decoded JSON with an int64 or
+// uint64 if it fits, and a float64 otherwise. toon-go parses json.Number as a
+// float64, which rounds integers above 2^53. Prometheus reports such integers
+// as the head min and max time of an empty TSDB.
+func convertJSONNumbers(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, e := range t {
+			t[k] = convertJSONNumbers(e)
+		}
+	case []any:
+		for i, e := range t {
+			t[i] = convertJSONNumbers(e)
+		}
+	case json.Number:
+		if i, err := t.Int64(); err == nil {
+			return i
+		}
+		if u, err := strconv.ParseUint(t.String(), 10, 64); err == nil {
+			return u
+		}
+		if f, err := t.Float64(); err == nil {
+			return f
+		}
+	}
+	return v
 }
 
 // GetEffectiveTruncationLimit returns the per-call limit if set, otherwise the global limit.
