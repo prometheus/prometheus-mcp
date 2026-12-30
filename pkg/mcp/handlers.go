@@ -122,18 +122,19 @@ func truncateStringByLines(s string, limit int) (string, bool) {
 const (
 	truncationWarningTemplate = "\n\n" +
 		"Warning: The result was truncated because the Prometheus MCP server was started with the flag '--prometheus.truncation-limit=%d'.\n" +
-		"%s" +
-		"If needed, several tools support a 'truncation_limit'/'limit' argument that can override the global truncation limit on a per-tool-call basis.\n" +
-		"This includes the ability to disable truncation on a tool call by setting the truncation limit to -1."
+		"%s"
 
 	// queryTruncationHint is the truncation hint for tools whose results can
 	// be narrowed with label filters or aggregation.
-	queryTruncationHint = "You may want to try optimizing your query by refining label filters or using aggregation functions to group results, where possible.\n"
+	queryTruncationHint = "You may want to try optimizing your query by refining label filters or using aggregation functions to group results, where possible.\n" +
+		"If needed, several tools support a 'truncation_limit'/'limit' argument that can override the global truncation limit on a per-tool-call basis.\n" +
+		"This includes the ability to disable truncation on a tool call by setting the truncation limit to -1."
 
 	// alertsTruncationHint is the truncation hint for the list alerts tool.
 	// The alerts endpoint takes no filters, so it explains which alerts were
-	// kept instead.
-	alertsTruncationHint = "Alerts are sorted with firing alerts before pending alerts, each ordered by their labels, so the alerts at the end of that order were dropped.\n"
+	// kept and how to override the limit instead.
+	alertsTruncationHint = "Alerts are sorted with firing alerts before pending alerts, each ordered by their labels, so the alerts at the end of that order were dropped.\n" +
+		"If needed, pass a higher 'truncation_limit' argument to return more alerts, or set 'truncation_limit' to -1 to disable truncation for this tool call."
 )
 
 // displayTruncationWarning returns a warning message for truncated results,

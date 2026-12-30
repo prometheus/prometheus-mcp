@@ -1766,6 +1766,8 @@ func TestListAlertsHandler(t *testing.T) {
 				require.Contains(t, result, "DiskFull")
 				require.NotContains(t, result, "InstanceDown")
 				require.True(t, strings.HasSuffix(result, displayTruncationWarning(1, alertsTruncationHint)))
+				require.Contains(t, result, "'truncation_limit'")
+				require.NotContains(t, result, "'limit'")
 			},
 		},
 		{
