@@ -1,0 +1,7 @@
+go_goroutines[1]{help,type,unit}:
+  Number of goroutines that currently exist.,gauge,""
+http_request_duration_seconds[2]{help,type,unit}:
+  Duration of HTTP requests.,histogram,seconds
+  HTTP request latencies in seconds.,summary,""
+process_cpu_seconds_total[1]{help,type,unit}:
+  Total user and system CPU time spent in seconds.,counter,""

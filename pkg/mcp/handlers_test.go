@@ -24,6 +24,9 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -780,7 +783,7 @@ func TestExemplarQueryHandler(t *testing.T) {
 				require.Equal(t, "http_requests_total", query)
 				return []promv1.ExemplarQueryResult{
 					{
-						SeriesLabels: model.LabelSet{"__name__": "http_requests_total"},
+						SeriesLabels: model.LabelSet{"__name__": "http_requests_total", "handler": "/api/<id>?a=1&b=2"},
 						Exemplars: []promv1.Exemplar{
 							{
 								Labels:    model.LabelSet{"trace_id": "abc123"},
@@ -795,6 +798,9 @@ func TestExemplarQueryHandler(t *testing.T) {
 				require.NoError(t, err)
 				require.False(t, isError)
 				require.Contains(t, result, "http_requests_total")
+				require.Contains(t, result, "/api/<id>?a=1&b=2")
+				require.NotContains(t, result, `\u003c`)
+				require.NotContains(t, result, `\u0026`)
 			},
 		},
 		{
@@ -2912,56 +2918,158 @@ func TestAPILimit(t *testing.T) {
 	}
 }
 
+const outputGoldenDir = "testdata/output"
+
+// TestFormatOutput pins the text a tool result carries in each output mode
+// against golden files at testdata/output/<case>.{json,toon}. The cases use
+// the values the handlers pass to FormatOutput. Run
+// `make update-golden` to regenerate the files after changing FormatOutput
+// or an output type, and read the diff: it is what LLM clients receive.
 func TestFormatOutput(t *testing.T) {
 	t.Parallel()
-	testCases := []struct {
-		name        string
-		toonEnabled bool
-		data        any
-		validate    func(t *testing.T, result string, err error)
-	}{
+	type outputCase struct {
+		name string
+		data any
+	}
+	testCases := []outputCase{
 		{
-			name:        "JSON mode - simple map",
-			toonEnabled: false,
-			data:        map[string]string{"key": "value"},
-			validate: func(t *testing.T, result string, err error) {
-				require.NoError(t, err)
-				require.JSONEq(t, `{"key":"value"}`, result)
-			},
-		},
-		{
-			name:        "JSON mode - complex struct",
-			toonEnabled: false,
+			name: "alertmanagers",
 			data: promv1.AlertManagersResult{
-				Active: []promv1.AlertManager{{URL: "http://am:9093"}},
-			},
-			validate: func(t *testing.T, result string, err error) {
-				require.NoError(t, err)
-				require.Contains(t, result, "http://am:9093")
+				Active: []promv1.AlertManager{
+					{URL: "http://am-0:9093/api/v2/alerts"},
+					{URL: "http://am-1:9093/api/v2/alerts"},
+				},
+				Dropped: []promv1.AlertManager{},
 			},
 		},
 		{
-			name:        "TOON mode - simple map",
-			toonEnabled: true,
-			data:        map[string]string{"key": "value"},
-			validate: func(t *testing.T, result string, err error) {
-				require.NoError(t, err)
-				require.NotEmpty(t, result)
-				// Basic check that it's not JSON
-				require.NotContains(t, result, `{"key":"value"}`)
+			name: "list_alerts",
+			// The non-UTC ActiveAt pins time.Time's MarshalJSON; toon-go
+			// formats a time.Time in UTC.
+			data: promv1.AlertsResult{
+				Alerts: []promv1.Alert{
+					{
+						ActiveAt:    time.Date(2023, 11, 14, 22, 13, 20, 0, time.FixedZone("", 2*60*60)),
+						Annotations: model.LabelSet{"summary": "localhost:9100 is down"},
+						Labels:      model.LabelSet{"alertname": "InstanceDown", "instance": "localhost:9100", "job": "node", "severity": "page"},
+						State:       promv1.AlertStateFiring,
+						Value:       "0e+00",
+					},
+					{
+						ActiveAt:    time.Date(2023, 11, 14, 22, 18, 5, 0, time.FixedZone("", 2*60*60)),
+						Annotations: model.LabelSet{"description": "p99 latency is above 500ms", "summary": "High request latency"},
+						Labels:      model.LabelSet{"alertname": "HighRequestLatency", "job": "prometheus", "severity": "warning"},
+						State:       promv1.AlertStatePending,
+						Value:       "7.25e-01",
+					},
+				},
+			},
+		},
+		{
+			name: "metric_metadata",
+			data: map[string][]promv1.Metadata{
+				"go_goroutines": {
+					{Type: promv1.MetricTypeGauge, Help: "Number of goroutines that currently exist."},
+				},
+				"http_request_duration_seconds": {
+					{Type: promv1.MetricTypeHistogram, Help: "Duration of HTTP requests.", Unit: "seconds"},
+					{Type: promv1.MetricTypeSummary, Help: "HTTP request latencies in seconds."},
+				},
+				"process_cpu_seconds_total": {
+					{Type: promv1.MetricTypeCounter, Help: "Total user and system CPU time spent in seconds."},
+				},
+			},
+		},
+		{
+			name: "query",
+			data: queryAPIResponse{
+				Result: model.Vector{
+					&model.Sample{
+						Metric:    model.Metric{"__name__": "up", "instance": "localhost:9090", "job": "prometheus"},
+						Value:     1,
+						Timestamp: model.Time(1700000000000),
+					},
+					&model.Sample{
+						Metric:    model.Metric{"__name__": "up", "instance": "localhost:9100", "job": "node"},
+						Value:     0,
+						Timestamp: model.Time(1700000000000),
+					},
+				}.String(),
+			},
+		},
+		{
+			name: "targets_metadata",
+			data: []promv1.MetricMetadata{
+				{
+					Target: map[string]string{"instance": "localhost:9090", "job": "prometheus"},
+					Metric: "http_requests_total",
+					Type:   promv1.MetricTypeCounter,
+					Help:   "Requests with latency <= 1s & status < 500",
+				},
+				{
+					Target: map[string]string{"instance": "localhost:9100", "job": "node"},
+					Type:   promv1.MetricTypeGauge,
+					Help:   "1 => the exporter is up, 0 => it is down",
+				},
+			},
+		},
+		{
+			name: "tsdb_stats",
+			data: promv1.TSDBResult{
+				HeadStats: promv1.TSDBHeadStats{
+					MinTime: math.MaxInt,
+					MaxTime: math.MinInt,
+				},
+				SeriesCountByMetricName: []promv1.Stat{
+					{Name: "up", Value: 2},
+					{Name: "http_requests_total", Value: 1},
+				},
+				LabelValueCountByLabelName:  []promv1.Stat{{Name: "__name__", Value: 2}},
+				MemoryInBytesByLabelName:    []promv1.Stat{},
+				SeriesCountByLabelValuePair: []promv1.Stat{{Name: "job=prometheus", Value: 2}},
 			},
 		},
 	}
+	modes := []struct {
+		ext         string
+		toonEnabled bool
+	}{
+		{ext: "json", toonEnabled: false},
+		{ext: "toon", toonEnabled: true},
+	}
+
+	if *update {
+		require.NoError(t, os.MkdirAll(outputGoldenDir, 0o755))
+	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			container := &ServerContainer{
-				toonOutputEnabled: tc.toonEnabled,
-			}
+		for _, mode := range modes {
+			t.Run(tc.name+"/"+mode.ext, func(t *testing.T) {
+				container := &ServerContainer{toonOutputEnabled: mode.toonEnabled}
+				got, err := container.FormatOutput(tc.data)
+				require.NoError(t, err)
+				// Golden files end in a newline; the result does not.
+				got += "\n"
+				path := filepath.Join(outputGoldenDir, tc.name+"."+mode.ext)
 
-			result, err := container.FormatOutput(tc.data)
-			tc.validate(t, result, err)
-		})
+				if *update {
+					require.NoError(t, os.WriteFile(path, []byte(got), 0o644))
+					return
+				}
+
+				want, err := os.ReadFile(path)
+				require.NoErrorf(t, err, "reading golden file; regenerate with `make update-golden`")
+				require.Equalf(t, string(want), got, "output differs from %s; regenerate with `make update-golden`", path)
+			})
+		}
+	}
+
+	entries, err := os.ReadDir(outputGoldenDir)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		name := strings.TrimSuffix(strings.TrimSuffix(entry.Name(), ".json"), ".toon")
+		known := slices.ContainsFunc(testCases, func(tc outputCase) bool { return tc.name == name })
+		require.Truef(t, known, "%s/%s matches no test case; delete it", outputGoldenDir, entry.Name())
 	}
 }
 

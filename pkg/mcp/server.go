@@ -14,6 +14,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
@@ -22,12 +23,12 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/alpkeskin/gotoon"
 	"github.com/blevesearch/bleve/v2"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
@@ -36,6 +37,7 @@ import (
 	"github.com/prometheus/common/promslog"
 	promversion "github.com/prometheus/common/version"
 	"github.com/tmc/langchaingo/textsplitter"
+	"github.com/toon-format/toon-go"
 
 	"github.com/prometheus/prometheus-mcp/internal/metrics"
 	mcpProm "github.com/prometheus/prometheus-mcp/pkg/prometheus"
@@ -390,22 +392,73 @@ func (s *ServerContainer) createClientWithAuth(authorization string) (promv1.API
 	return client, rt
 }
 
+// marshalJSONNoEscapeHTML is json.Marshal without HTML escaping. Tool results
+// are read by a model as text, and escaping <, > and & as \u003c-style
+// sequences costs tokens without protecting anything.
+func marshalJSONNoEscapeHTML(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
 // FormatOutput encodes data as JSON or TOON based on configuration.
 func (s *ServerContainer) FormatOutput(data any) (string, error) {
-	if s.toonOutputEnabled {
-		toonEncoded, err := gotoon.Encode(data)
-		if err != nil {
-			return "", fmt.Errorf("failed to TOON encode data: %w", err)
-		}
-
-		return toonEncoded, nil
-	}
-
-	jsonEncoded, err := json.Marshal(data)
+	jsonEncoded, err := marshalJSONNoEscapeHTML(data)
 	if err != nil {
 		return "", fmt.Errorf("failed to JSON marshal data: %w", err)
 	}
-	return string(jsonEncoded), nil
+	if !s.toonOutputEnabled {
+		return string(jsonEncoded), nil
+	}
+
+	// TOON is defined over the JSON data model; encode the decoded JSON,
+	// rather than the Go value. This keeps JSON tags, omitempty and
+	// MarshalJSON identical to JSON mode. It also avoids using
+	// client_golang's named string types, which toon-go rejects.
+	dec := json.NewDecoder(bytes.NewReader(jsonEncoded))
+	dec.UseNumber()
+	var generic any
+	if err := dec.Decode(&generic); err != nil {
+		return "", fmt.Errorf("failed to JSON unmarshal data: %w", err)
+	}
+
+	toonEncoded, err := toon.MarshalString(convertJSONNumbers(generic))
+	if err != nil {
+		return "", fmt.Errorf("failed to TOON encode data: %w", err)
+	}
+	return toonEncoded, nil
+}
+
+// convertJSONNumbers replaces each json.Number in decoded JSON with an int64 or
+// uint64 if it fits, and a float64 otherwise. toon-go parses json.Number as a
+// float64, which rounds integers above 2^53. Prometheus reports such integers
+// as the head min and max time of an empty TSDB.
+func convertJSONNumbers(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, e := range t {
+			t[k] = convertJSONNumbers(e)
+		}
+	case []any:
+		for i, e := range t {
+			t[i] = convertJSONNumbers(e)
+		}
+	case json.Number:
+		if i, err := t.Int64(); err == nil {
+			return i
+		}
+		if u, err := strconv.ParseUint(t.String(), 10, 64); err == nil {
+			return u
+		}
+		if f, err := t.Float64(); err == nil {
+			return f
+		}
+	}
+	return v
 }
 
 // GetEffectiveTruncationLimit returns the per-call limit if set, otherwise the global limit.
