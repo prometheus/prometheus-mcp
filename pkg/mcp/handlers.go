@@ -70,6 +70,10 @@ const (
 	mgmtAPIReloadEndpoint  = mgmtAPIEndpointPrefix + "reload"
 	mgmtAPIQuitEndpoint    = mgmtAPIEndpointPrefix + "quit"
 
+	// maxErrorBodySize is the maximum number of bytes of an HTTP error
+	// response body to include in the returned error.
+	maxErrorBodySize = 4096
+
 	// defaultRangeQueryDataPoints is the target number of data points for range
 	// queries when step is not explicitly provided. The step is auto-calculated
 	// to produce approximately this many data points across the query range.
@@ -1135,6 +1139,12 @@ func (s *ServerContainer) doHTTPRequest(ctx context.Context, method string, rt h
 				Endpoint:   requestPath,
 				StatusCode: resp.StatusCode,
 			}
+		}
+		// The body usually says why the request failed. A read error is
+		// ignored, since the status code is still worth returning.
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
+		if errMsg := strings.TrimSpace(string(errBody)); errMsg != "" {
+			return "", fmt.Errorf("received non-ok HTTP status code: %d: %s", resp.StatusCode, errMsg)
 		}
 		return "", fmt.Errorf("received non-ok HTTP status code: %d", resp.StatusCode)
 	}
