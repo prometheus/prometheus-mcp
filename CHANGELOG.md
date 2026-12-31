@@ -4,6 +4,7 @@
 
 * [CHANGE] mcp: register the TSDB admin tools (`clean_tombstones`, `delete_series`, `snapshot`) only when `--dangerous.enable-tsdb-admin-tools` is set; without it they no longer appear in `tools/list`, even when named in `--mcp.tools`. #229
 * [FEATURE] mcp: `list_rules` accepts optional `type`, `state`, `health`, `rule_name`, `rule_group` and `matches` filters, and `list_targets` accepts optional `state`, `health` and `scrape_pool` filters, so clients can fetch just the rules or targets they care about instead of the full listing. #219
+* [BUGFIX] mcp: include the response body in errors from the management API tools and `list_stores`, so a failed `reload` says what is wrong with the config instead of only returning the status code. #244
 
 ## 0.19.0-rc.0 / 2026-11-01
 

@@ -2379,7 +2379,43 @@ func TestReloadHandler(t *testing.T) {
 			validateResult: func(t *testing.T, result string, isError bool, err error) {
 				require.NoError(t, err)
 				require.True(t, isError)
-				require.Contains(t, result, "non-ok HTTP status code: 403")
+				require.Contains(t, result, "non-ok HTTP status code: 403: Lifecycle API is not enabled")
+			},
+		},
+		{
+			name: "invalid config",
+			args: map[string]any{},
+			mockRTFunc: func(req *http.Request) (*http.Response, error) {
+				return newMockHTTPResponse(http.StatusInternalServerError, "failed to reload config: parsing YAML file prometheus.yml: yaml: unmarshal errors:\n  line 12: field scrape_intervall not found in type config.plain\n"), nil
+			},
+			validateResult: func(t *testing.T, result string, isError bool, err error) {
+				require.NoError(t, err)
+				require.True(t, isError)
+				require.True(t, strings.HasSuffix(result, "non-ok HTTP status code: 500: failed to reload config: parsing YAML file prometheus.yml: yaml: unmarshal errors:\n  line 12: field scrape_intervall not found in type config.plain"), result)
+			},
+		},
+		{
+			name: "error with empty body",
+			args: map[string]any{},
+			mockRTFunc: func(req *http.Request) (*http.Response, error) {
+				return newMockHTTPResponse(http.StatusInternalServerError, "\n"), nil
+			},
+			validateResult: func(t *testing.T, result string, isError bool, err error) {
+				require.NoError(t, err)
+				require.True(t, isError)
+				require.True(t, strings.HasSuffix(result, "non-ok HTTP status code: 500"), result)
+			},
+		},
+		{
+			name: "error with oversized body",
+			args: map[string]any{},
+			mockRTFunc: func(req *http.Request) (*http.Response, error) {
+				return newMockHTTPResponse(http.StatusInternalServerError, strings.Repeat("x", maxErrorBodySize+1)), nil
+			},
+			validateResult: func(t *testing.T, result string, isError bool, err error) {
+				require.NoError(t, err)
+				require.True(t, isError)
+				require.True(t, strings.HasSuffix(result, "non-ok HTTP status code: 500: "+strings.Repeat("x", maxErrorBodySize)), result)
 			},
 		},
 		{
